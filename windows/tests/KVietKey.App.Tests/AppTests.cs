@@ -100,3 +100,32 @@ public class AppInfoTests
         Assert.Equal(expected, AppInfo.DisplayName(exe));
     }
 }
+
+public class RobustnessTests
+{
+    [Fact]
+    public void PanelPositionNeverThrowsOnSmallScreens()
+    {
+        Assert.Equal(8, MenuPanelWindow.Clamp(500, 8, -40)); // panel cao hơn màn hình: Math.Clamp sẽ ném lỗi
+        Assert.Equal(50, MenuPanelWindow.Clamp(50, 8, 100));
+    }
+
+    [Fact]
+    public void CrashLogOmitsMessagesThatMayContainUserData()
+    {
+        string text;
+        try { throw new InvalidOperationException("nội dung riêng tư", new IOException("C:\\bí mật")); }
+        catch (Exception e) { text = CrashLog.Format("ui", e); }
+        Assert.Contains("System.InvalidOperationException", text);
+        Assert.Contains("System.IO.IOException", text);
+        Assert.Contains(nameof(CrashLogOmitsMessagesThatMayContainUserData), text);
+        Assert.DoesNotContain("riêng tư", text);
+        Assert.DoesNotContain("bí mật", text);
+    }
+
+    [Fact]
+    public void KeepWordsAreParsedFromFreeText()
+    {
+        Assert.Equal(["car", "list", "test"], Pages.ParseKeepWords(" Car, list\ntest car 12 "));
+    }
+}

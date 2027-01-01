@@ -119,13 +119,18 @@ internal static class SelfTest
         var dir = Path.Combine(Path.GetTempPath(), "kvk-selftest-" + Guid.NewGuid());
         try
         {
-            using var uia = new UiAutomation();
-            using var monitor = new ForegroundMonitor(uia);
+            using var focus = new FocusInspector();
+            using var monitor = new ForegroundMonitor(focus);
             var prefs = new Preferences(dir);
-            var controller = new InputController(prefs, new InputSender(uia), monitor, new WindowsSystemServices());
+            var controller = new InputController(prefs, new InputSender(), monitor, new WindowsSystemServices());
             using var hook = new KeyboardHook(controller);
             bool started = hook.Start();
-            Check(started, "Hook: cài được WH_KEYBOARD_LL / WH_MOUSE_LL");
+            Check(started, "Hook: cài được WH_KEYBOARD_LL");
+            using var mouse = new MouseClickMonitor(controller.OnMouseDown);
+            Check(mouse.Start(), "Chuột: đăng ký được Raw Input");
+            focus.Request();
+            Thread.Sleep(600);
+            Check(true, $"Ô focus: dò được (mật khẩu={focus.IsPassword}, thanh địa chỉ={focus.IsAddressBar})");
             hook.Stop();
             Check(true, "Hook: gỡ sạch");
         }

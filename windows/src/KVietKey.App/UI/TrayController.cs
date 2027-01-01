@@ -20,6 +20,7 @@ internal sealed class TrayController : IDisposable
     private readonly NativeMenuItem _macros = new();
     private readonly NativeMenuItem _quit = new();
     private readonly Dictionary<(bool Vi, bool Paused), WindowIcon> _icons = [];
+    private object? _shown;
 
     public TrayController(AppServices services, Action showPanel)
     {
@@ -35,16 +36,21 @@ internal sealed class TrayController : IDisposable
 
         if (Application.Current is { } app) TrayIcon.SetIcons(app, new TrayIcons { _tray });
         _s.Controller.StateChanged += OnStateChanged;
-        _s.Prefs.SettingsChanged += (_, _) => Ui.OnUi(Refresh);
+        _s.Prefs.SettingsChanged += OnSettingsChanged;
         Refresh();
     }
 
     private void OnStateChanged() => Ui.OnUi(Refresh);
+    private void OnSettingsChanged(Settings old, Settings updated) => Ui.OnUi(Refresh);
 
     public void Refresh()
     {
         var c = _s.Controller;
         bool paused = c.SecureInput || c.FullscreenSuspended;
+        // Mỗi lần cập nhật khay là một lệnh gọi sang Explorer: bỏ qua khi không có gì đổi (sự kiện trạng thái tới rất dày).
+        var state = (c.Vietnamese, paused, c.SecureInput, c.ForegroundElevated, _s.Prefs.Current.ShowTrayIcon, _s.Prefs.Current.Method, _s.Prefs.Current.Language);
+        if (state.Equals(_shown)) return;
+        _shown = state;
         _tray.IsVisible = _s.Prefs.Current.ShowTrayIcon;
         _tray.Icon = IconFor(c.Vietnamese, paused);
 
@@ -92,6 +98,7 @@ internal sealed class TrayController : IDisposable
     public void Dispose()
     {
         _s.Controller.StateChanged -= OnStateChanged;
+        _s.Prefs.SettingsChanged -= OnSettingsChanged;
         _tray.IsVisible = false;
         _tray.Dispose();
     }

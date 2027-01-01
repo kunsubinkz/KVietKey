@@ -14,6 +14,7 @@ internal static class Icons
     public const string Grid = "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z";
     public const string Bolt = "M13 2L4 14h7l-1 8 9-12h-7z";
     public const string Shield = "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z";
+    public const string Pulse = "M3 12h4l3-8 4 16 3-8h4";
     public const string Info = "M12 3a9 9 0 1 0 0.001 0z M12 11v5 M12 7.5v0.01";
     public const string Check = "M5 12.5l4.5 4.5L19 7.5";
     public const string Keyboard = "M3 6h18v12H3z M7 10h0.01 M11 10h0.01 M15 10h0.01 M7 14h10";

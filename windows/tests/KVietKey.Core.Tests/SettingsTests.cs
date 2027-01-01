@@ -15,6 +15,7 @@ public class SettingsTests
             "allowZFWJ", "wAsU", "macroEnabled", "macroKeepCase", "isVietnamese", "hotkey", "launchAtLogin",
             "soundOnToggle", "rememberAppState", "appRules", "lastAppState", "disableInFullscreen",
             "browserAutocompleteFix", "electronDelayMicros", "language", "debugLog", "onboardingDone",
+            "restoreHotkey", "keepWords", "showToggleHUD", "newAppsFollowCurrent",
         })
         {
             Assert.Contains($"\"{key}\"", json);

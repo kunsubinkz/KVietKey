@@ -51,16 +51,24 @@ public sealed class MacroTable : IEquatable<MacroTable>
 
     private static readonly char[] LineBreaks = ['\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029'];
 
+    /// <summary>Đọc file gõ tắt của KVietKey, UniKey, EVKey, OpenKey: UTF-8 (có hoặc không BOM) hay UTF-16.</summary>
+    public static MacroTable Parse(Stream stream)
+    {
+        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return Parse(reader.ReadToEnd());
+    }
+
     public static MacroTable Parse(string text)
     {
         var table = new MacroTable();
-        foreach (var line in text.Split(LineBreaks, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var line in text.Replace("\uFEFF", "").Split(LineBreaks, StringSplitOptions.RemoveEmptyEntries))
         {
+            if (line.StartsWith(';') && line.Contains("***")) continue; // dòng đầu của file UniKey/OpenKey
             int idx = line.IndexOf(':');
             if (idx < 0) continue;
             var key = line[..idx].Trim();
             var value = line[(idx + 1)..].Trim();
-            if (key.Length > 0 && value.Length > 0) table.Entries[key] = value;
+            if (key.Length > 0 && value.Length > 0) table.Entries[key] = value.Replace(MacroTemplate.NewlineToken, "\n");
         }
         return table;
     }
@@ -70,7 +78,7 @@ public sealed class MacroTable : IEquatable<MacroTable>
         var keys = Entries.Keys.ToList();
         keys.Sort(StringComparer.Ordinal);
         // Giống bản macOS: nối bằng "\n" rồi thêm "\n" cuối (bảng rỗng cho ra "\n").
-        return string.Join("\n", keys.Select(k => $"{k}:{Entries[k]}")) + "\n";
+        return string.Join("\n", keys.Select(k => $"{k}:{Entries[k].ReplaceLineEndings(MacroTemplate.NewlineToken)}")) + "\n";
     }
 
     public void Merge(MacroTable other)

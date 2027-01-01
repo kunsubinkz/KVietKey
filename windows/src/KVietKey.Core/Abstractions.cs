@@ -25,8 +25,8 @@ public sealed record SendOptions
     /// <summary>Độ trễ (µs) giữa các bước gửi, cho ứng dụng xử lý sự kiện chậm (Electron).</summary>
     public int DelayMicros { get; init; }
 
-    /// <summary>Xóa phần gợi ý tự hoàn thành (đang được bôi chọn) trước khi gửi Backspace.</summary>
-    public bool ClearAutocompleteSelection { get; init; }
+    /// <summary>Ô đang gõ có thể tự điền phần còn lại và bôi chọn nó: phải dọn trước khi gửi Backspace.</summary>
+    public bool DismissSuggestion { get; init; }
 
     public static readonly SendOptions Default = new();
 }
@@ -38,6 +38,9 @@ public interface IInputSender
 
     /// <summary>Phát lại phím gốc (sau phần thay thế) với đúng mã phím và phím bổ trợ.</summary>
     void Repost(KeyInput key);
+
+    /// <summary>Nhấn một phím <paramref name="count"/> lần.</summary>
+    void Press(int virtualKey, ModifierKeys modifiers, int count);
 }
 
 /// <summary>Theo dõi ứng dụng đang hoạt động phía trước.</summary>
@@ -49,10 +52,13 @@ public interface IForegroundMonitor
     /// <summary>Đang focus ô nhập mật khẩu (tương đương Secure Input của macOS). Phải rẻ, không chặn.</summary>
     bool IsSecureInput { get; }
 
+    /// <summary>Đang focus thanh địa chỉ trình duyệt. Phải rẻ, không chặn.</summary>
+    bool IsAddressBar { get; }
+
     /// <summary>Ứng dụng phía trước chạy quyền admin: Windows không cho bộ gõ không-admin gửi phím vào đó (UIPI).</summary>
     bool IsForegroundElevated { get; }
 
-    /// <summary>Cửa sổ phía trước phủ kín màn hình (trình chiếu, trò chơi, video toàn màn hình).</summary>
+    /// <summary>Cửa sổ phía trước phủ kín màn hình. Có thể phải chờ Windows trả lời: không gọi từ luồng hook hay khi giữ khóa.</summary>
     bool IsFullscreen();
 
     event Action? Changed;

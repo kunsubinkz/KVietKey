@@ -9,7 +9,7 @@ using KVietKey.Core;
 
 namespace KVietKey.App.UI;
 
-internal enum SettingsTab { Basic, Typing, Apps, Macros, Advanced, About }
+internal enum SettingsTab { Basic, Typing, Apps, Macros, Advanced, Diagnostics, About }
 
 internal static class SettingsTabInfo
 {
@@ -20,6 +20,7 @@ internal static class SettingsTabInfo
         SettingsTab.Apps => Loc.Tr("Ứng dụng", "Apps"),
         SettingsTab.Macros => Loc.Tr("Gõ tắt", "Macros"),
         SettingsTab.Advanced => Loc.Tr("Nâng cao", "Advanced"),
+        SettingsTab.Diagnostics => Loc.Tr("Chẩn đoán", "Diagnostics"),
         _ => Loc.Tr("Giới thiệu", "About"),
     };
 
@@ -30,11 +31,12 @@ internal static class SettingsTabInfo
         SettingsTab.Apps => Icons.Grid,
         SettingsTab.Macros => Icons.Bolt,
         SettingsTab.Advanced => Icons.Shield,
+        SettingsTab.Diagnostics => Icons.Pulse,
         _ => Icons.Info,
     };
 }
 
-/// <summary>Cửa sổ cài đặt 6 mục: sidebar navy bên trái, nội dung bên phải.</summary>
+/// <summary>Cửa sổ cài đặt 7 mục: sidebar navy bên trái, nội dung bên phải.</summary>
 internal sealed class SettingsWindow : Window
 {
     private readonly AppServices _s;
@@ -151,6 +153,7 @@ internal sealed class SettingsWindow : Window
             SettingsTab.Apps => AppsPage.Create(_s, _binder),
             SettingsTab.Macros => MacroPage.Create(_s, _binder),
             SettingsTab.Advanced => Pages.Advanced(_s, _binder),
+            SettingsTab.Diagnostics => DiagnosticsPage.Create(_s, _binder),
             _ => Pages.About(),
         };
     }

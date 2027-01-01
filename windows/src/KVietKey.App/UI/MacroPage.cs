@@ -138,8 +138,7 @@ internal static class MacroPage
         });
         if (files.Count == 0) return;
         await using var stream = await files[0].OpenReadAsync();
-        using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
-        var imported = MacroTable.Parse(await reader.ReadToEndAsync());
+        var imported = MacroTable.Parse(stream);
         var merged = s.Prefs.Macros.Clone();
         merged.Merge(imported);
         s.Prefs.SetMacros(merged);
@@ -174,7 +173,14 @@ internal sealed class MacroEditDialog : Window
         Background = KV.White;
 
         var keyBox = new TextBox { Text = key, Watermark = "vn" };
-        var valueBox = new TextBox { Text = value, Watermark = "Việt Nam" };
+        var valueBox = new TextBox
+        {
+            Text = value, Watermark = "Việt Nam", AcceptsReturn = true, NewLine = "\n", MinHeight = 92,
+            TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top,
+        };
+        var tokens = Ui.HStack(6);
+        foreach (var token in new[] { "{ngày}", "{giờ}", "{thứ}", "{clipboard}", "{con trỏ}" })
+            tokens.Children.Add(Ui.Soft(token, () => valueBox.Text += token));
         keyBox.Classes.Add("kfield");
         valueBox.Classes.Add("kfield");
 
@@ -195,7 +201,7 @@ internal sealed class MacroEditDialog : Window
             Child = Ui.VStack(14,
                 Ui.Label(Title, 18, FontWeight.Bold),
                 Ui.VStack(6, Ui.Label(Loc.Tr("Viết tắt", "Abbreviation"), 12, FontWeight.SemiBold, KV.Muted), keyBox),
-                Ui.VStack(6, Ui.Label(Loc.Tr("Mở rộng thành", "Expands to"), 12, FontWeight.SemiBold, KV.Muted), valueBox),
+                Ui.VStack(6, Ui.Label(Loc.Tr("Mở rộng thành", "Expands to"), 12, FontWeight.SemiBold, KV.Muted), valueBox, tokens),
                 buttons),
         };
     }

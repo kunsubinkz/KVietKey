@@ -40,6 +40,8 @@ internal static class RenderUi
             failures += Capture(outputDirectory, "onboarding-2", () => Prepare(new OnboardingWindow(vi, 2), _ => { }));
             failures += Capture(outputDirectory, "onboarding-3", () => Prepare(new OnboardingWindow(vi, 3), _ => { }));
 
+            failures += WindowLifecycle(vi);
+
             vi.Controller.SetVietnamese(false);
             failures += Capture(outputDirectory, "menu-panel-en-off", () => Prepare(new MenuPanelWindow(vi), w => w.ShowNear()));
 
@@ -59,6 +61,27 @@ internal static class RenderUi
             if (Directory.Exists(data)) Directory.Delete(data, true);
         }
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Đóng hẳn panel (Alt+F4) rồi bấm icon khay lần nữa: bản 1.0.0 văng ở đây.</summary>
+    private static int WindowLifecycle(AppServices s)
+    {
+        try
+        {
+            using var host = new AppHost(s, null);
+            host.ShowPanel();
+            host.ClosePanel();
+            host.ShowPanel();
+            Dispatcher.UIThread.RunJobs();
+            host.ClosePanel();
+            Console.WriteLine("OK    panel mở lại được sau khi bị đóng");
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine($"FAIL  panel mở lại sau khi bị đóng: {e}");
+            return 1;
+        }
     }
 
     private static void Seed(AppServices s)

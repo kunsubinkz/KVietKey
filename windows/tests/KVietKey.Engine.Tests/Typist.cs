@@ -44,6 +44,13 @@ public sealed class Typist
         if (r.Passthrough) Screen += original.ToString();
     }
 
+    public void ToggleLastWord()
+    {
+        if (Engine.ToggleLastWord() is not { } r) return;
+        Assert.False(r.Passthrough);
+        Apply(r, new Rune(' '));
+    }
+
     public void Type(string text)
     {
         foreach (var rune in text.EnumerateRunes())

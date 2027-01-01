@@ -12,21 +12,20 @@ public sealed class InputSender : IInputSender
 
     private const int MaxBatch = 128;
 
-    private readonly UiAutomation? _uia;
+    /// <summary>Ký tự tạm để dọn gợi ý tự hoàn thành: khoảng trắng hẹp không ngắt, trình duyệt không gợi ý tiếp sau nó.</summary>
+    internal const string SuggestionDismisser = "\u202F";
 
-    public InputSender(UiAutomation? uia = null)
-    {
-        _uia = uia;
-    }
+    /// <summary>Tổng thời gian nghỉ tối đa cho một phím: nghỉ ở đây là chặn bàn phím của cả máy.</summary>
+    private const int MaxPauseMicros = 60_000;
 
     public void Send(int backspaces, string text, SendOptions options)
     {
-        if (backspaces > 0 && options.ClearAutocompleteSelection && (_uia?.SelectionLength() ?? 0) > 0)
+        if (backspaces > 0 && options.DismissSuggestion)
         {
-            // Gợi ý tự hoàn thành đang được bôi chọn: xóa nó trước để các Backspace sau đó xóa đúng chữ đã gõ.
-            // Dùng Backspace thay vì Delete: nếu người dùng đang giữ Shift thì Shift+Delete là Cut / xóa mục khỏi lịch sử
-            // trình duyệt, còn Shift+Backspace vẫn chỉ là Backspace.
-            SendKey(VirtualKeys.Back, extended: false);
+            // Nếu có phần gợi ý đang bôi chọn, ký tự tạm thay thế nó; nếu không thì chỉ chèn thêm. Cả hai trường hợp đều chỉ cần
+            // xóa thêm một lần, nên không phải hỏi trình duyệt xem có gợi ý hay không.
+            SendUnicode(SuggestionDismisser);
+            backspaces++;
         }
 
         if (options.DelayMicros <= 0)
@@ -36,22 +35,47 @@ public sealed class InputSender : IInputSender
         }
 
         // Ứng dụng xử lý sự kiện chậm (Electron): gửi từng bước kèm độ trễ.
+        int budget = MaxPauseMicros;
+        void Pause()
+        {
+            if (budget <= 0) return;
+            budget -= options.DelayMicros;
+            Delay(options.DelayMicros);
+        }
         for (int i = 0; i < backspaces; i++)
         {
             SendKey(VirtualKeys.Back, extended: false);
-            Delay(options.DelayMicros);
+            Pause();
         }
-        if (backspaces > 0) Delay(options.DelayMicros);
+        if (backspaces > 0) Pause();
         foreach (var chunk in Chunks(text, 16))
         {
             SendUnicode(chunk);
-            Delay(options.DelayMicros);
+            Pause();
         }
     }
 
     public void Repost(KeyInput key)
     {
         SendKey(key.VirtualKey, key.Extended, (ushort)key.ScanCode);
+    }
+
+    public void Press(int virtualKey, ModifierKeys modifiers, int count)
+    {
+        if (count <= 0) return;
+        bool extended = virtualKey is VirtualKeys.Left or VirtualKeys.Right or VirtualKeys.Up or VirtualKeys.Down;
+        uint flags = extended ? KEYEVENTF_EXTENDEDKEY : 0;
+        ushort scan = (ushort)KeyTranslator.ScanCodeFor((uint)virtualKey);
+        bool shift = modifiers.HasFlag(ModifierKeys.Shift);
+        var inputs = new List<INPUT>(count * 2 + 2);
+        if (shift) inputs.Add(Key(VirtualKeys.LShift, 0, 0));
+        for (int i = 0; i < count; i++)
+        {
+            inputs.Add(Key(virtualKey, scan, flags));
+            inputs.Add(Key(virtualKey, scan, flags | KEYEVENTF_KEYUP));
+        }
+        if (shift) inputs.Add(Key(VirtualKeys.LShift, 0, KEYEVENTF_KEYUP));
+        Dispatch(inputs);
     }
 
     /// <summary>Gửi trọn Backspace + chuỗi trong ít lần SendInput nhất: các sự kiện trong cùng một lần gọi không bị xen vào.</summary>

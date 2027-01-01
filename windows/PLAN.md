@@ -2,7 +2,50 @@
 
 Mục tiêu: bản Windows có tính năng và hành vi gõ giống bản macOS ([../macos](../macos)). Có bộ cài `.exe` (NSIS) và bản portable `.zip` cho **x64 + ARM64**. Toàn bộ việc build và đóng gói chạy trên macOS.
 
-## 0. Trạng thái thực hiện
+## 0. Bản 1.0.1: sửa treo, lag, văng
+
+**Trạng thái:** đã sửa mã và build xong bộ cài. **Chưa chạy trên Windows thật**: máy build là macOS, không có máy ảo Windows. Các nguyên nhân dưới đây tìm ra bằng cách đọc mã và test giả lập; riêng W6 đã tái hiện được.
+
+Windows bắt mọi phím (và trước đây cả mọi cử động chuột) phải chờ bộ gõ xử lý xong. Vì vậy chỉ cần luồng này bận là **cả máy** khựng, và bận quá lâu thì Windows gỡ luôn bộ bắt phím, khiến app như bị chết.
+
+| # | Nguyên nhân | Bạn thấy | Cách sửa |
+|---|---|---|---|
+| W1 | Theo dõi chuột bằng hook chung luồng với bàn phím | Con trỏ chuột giật, đứng | Chuyển sang Raw Input ở luồng riêng, Windows không phải chờ ([MouseClickMonitor.cs](src/KVietKey.Platform.Windows/MouseClickMonitor.cs)) |
+| W2 | Hỏi trình duyệt vùng bôi chọn trong lúc xử lý phím, tối đa 40 ms mỗi phím có dấu | Gõ trong trình duyệt bị lag, lặp chữ | Không hỏi nữa; ở thanh địa chỉ thì gửi ký tự tạm để dọn gợi ý |
+| W3 | Chuyển Việt/Anh ghi file và phát âm thanh ngay trong lúc giữ phím | Khựng khi bấm phím tắt, nhất là khi phần mềm diệt virus quét file | Có hiệu lực ngay, ghi file và âm thanh chạy nền ([SerialWorker.cs](src/KVietKey.Core/SerialWorker.cs)) |
+| W4 | Mỗi sự kiện đổi ô nhập đều tạm dừng tiếng Việt và hỏi UI Automation, chờ tới 150 ms; ứng dụng bắn sự kiện liên tục làm việc dồn lại | Mất dấu ngẫu nhiên, lag tăng dần | Gộp thành một lần dò ở luồng riêng; không có trả lời sau 0,5 giây thì gõ bình thường ([FocusInspector.cs](src/KVietKey.Platform.Windows/FocusInspector.cs)) |
+| W5 | Hỏi Windows "có đang toàn màn hình không" khi đang giữ khóa chung | Khựng mỗi giây khi bật "Tự tắt khi toàn màn hình" | Hỏi ngoài khóa và ngoài luồng giao diện |
+| W6 | Bảng ở khay bị đóng hẳn (Alt+F4), lần sau mở lại thì gọi `Show()` lên cửa sổ đã đóng | **Văng app** | Tạo bảng mới. Đã tái hiện: `Cannot re-show a closed window` |
+| W7 | Clipboard đang bị ứng dụng khác giữ thì ném lỗi; không có chỗ nào bắt lỗi chưa xử lý | Văng app | Thử lại 3 lần; lỗi giao diện được ghi lại và app chạy tiếp ([CrashLog.cs](src/KVietKey.App/CrashLog.cs)) |
+| W8 | Mỗi thay đổi nhỏ đều cập nhật icon khay, tức một lệnh gọi sang Explorer | Khay và Explorer chậm | Chỉ cập nhật khi có gì đổi thật |
+| W9 | Nghỉ 1,5 ms mỗi bước khi gửi phím tới ứng dụng Electron | Gõ trong VS Code, Zalo… làm cả máy chậm | Mặc định không nghỉ (cả nhóm phím đã gửi trong một lần), tối đa 60 ms mỗi phím nếu tự bật |
+| W10 | Bộ bắt phím bị gỡ thì sau 30 giây mới cài lại | Tự nhiên không gõ được tiếng Việt | Kiểm tra mỗi 10 giây |
+| W11 | File exe bị nén, phải bung ra bộ nhớ mỗi lần mở | Mở chậm, tốn RAM | Bỏ nén (bộ cài lớn hơn) |
+
+### Khi gặp lại lỗi
+
+- **Văng:** gửi file `%APPDATA%\KVietKey\crash.log`. File chỉ có loại lỗi và vị trí trong mã.
+- **Lag, treo:** mở **Cài đặt → Chẩn đoán → Sao chép báo cáo**.
+- Cả hai đều không có nội dung đã gõ. Bản portable lưu trong thư mục `data\` cạnh file exe.
+
+### Tính năng và sửa lỗi đem từ bản macOS sang
+
+Chi tiết từng mục ở [macos/PLAN.md](../macos/PLAN.md).
+
+- **Sửa lỗi:** giữ từ đang gõ khi chuyển app nhanh, Ctrl+Shift không bị kích hoạt nhầm, sửa từ bằng Backspace, từ tiếng Anh có chữ lặp, gõ móc một lần cho `ươ` (`dduwocj` → `được`).
+- **Tính năng:** từ điển tiếng Anh, phím đổi lại từ vừa gõ (Ctrl+Alt+Z), sửa dấu sau khi xóa dấu cách, từ luôn giữ nguyên, gõ tắt có biến và nhiều dòng, công cụ cho văn bản đã copy, bảng báo V/E, sao lưu chung với máy Mac, trang Chẩn đoán, chọn cách gửi phím theo app.
+- **Chưa có so với macOS:** phím tắt mở công cụ văn bản, chỉnh độ trễ riêng từng app trên giao diện, gợi ý đặt tiếng Anh cho công cụ lập trình.
+
+### Cần thử trên Windows thật trước khi phát hành
+
+1. `KVietKey.exe --selftest` trong PowerShell: phải báo cài được hook, đăng ký được Raw Input và dò được ô đang focus.
+2. Di chuột liên tục trong lúc gõ nhanh: con trỏ không được khựng.
+3. Chrome, Edge: Ctrl+L rồi gõ ngay `dduwowcj vieetj`, phải ra `được việt`.
+4. VS Code, Zalo: gõ nhanh một câu dài. Nếu lặp hoặc mất chữ, vào trang Ứng dụng chọn cách gửi **Chậm** cho app đó.
+5. Ô mật khẩu trong trình duyệt: icon phải chuyển sang tạm dừng. Vài phím đầu gõ quá nhanh (dưới khoảng 50 ms) có thể vẫn bị ghép dấu.
+6. Mở bảng ở khay, bấm Alt+F4, rồi bấm lại icon.
+
+## 0b. Trạng thái các giai đoạn ban đầu
 
 Cập nhật: giai đoạn 0–6 đã làm xong và build được; giai đoạn 7 (kiểm thử trên Windows thật) **chưa chạy** vì chưa có máy Windows. Hướng dẫn dùng và build: [README.md](README.md).
 
@@ -10,8 +53,8 @@ Cập nhật: giai đoạn 0–6 đã làm xong và build được; giai đoạn
 |---|---|---|
 | 0. Chuẩn bị | Xong | `global.json` ghim .NET 10, `makensis` cài qua Homebrew |
 | 1. Test vector từ Swift | Xong | `KVK_EXPORT_VECTORS=… swift test` → `tests/vectors/` (≈1,2 MB, 12 file) |
-| 2. Engine C# | Xong | 80 test xanh; mọi vector Swift (gõ, bảng mã, gõ tắt, chính tả) khớp 100% |
-| 3. Core | Xong | 54 test xanh (cài đặt, `InputController` với nền tảng giả, đa luồng) |
+| 2. Engine C# | Xong | 103 test xanh; mọi vector Swift (gõ, bảng mã, gõ tắt, chính tả) khớp 100% |
+| 3. Core | Xong | 78 test xanh (cài đặt, `InputController` với nền tảng giả, đa luồng) |
 | 4. Lớp Windows | Viết xong, **chưa chạy trên Windows** | Biên dịch được; kiểm tra bố cục struct P/Invoke bằng test; hook/SendInput/UI Automation chưa thử thật |
 | 5. Giao diện Avalonia | Xong | `--render-ui` xuất PNG trên macOS, đối chiếu với thiết kế; tray/hook chưa thử trên Windows |
 | 6. Đóng gói | Xong | `./build_release.sh` ra 2 bộ cài + 2 ZIP + SHA256 trong ~75 s; chưa cài thử trên Windows |
@@ -20,8 +63,8 @@ Cập nhật: giai đoạn 0–6 đã làm xong và build được; giai đoạn
 Khác với kế hoạch ban đầu:
 
 - Avalonia dùng **11.3.23** (bản 12 đã ra nhưng 11.x ổn định hơn với code đã viết).
-- Hook bàn phím chạy trên luồng riêng cùng bộ theo dõi foreground; có watchdog cài lại hook mỗi 30 s khi đang rảnh.
-- Khi focus đổi, ô mới được coi là nhạy cảm cho tới khi UI Automation trả lời (vài chục ms) để không biến đổi nhầm những phím đầu của mật khẩu.
+- Hook bàn phím chạy trên luồng riêng; có watchdog cài lại hook mỗi 10 s khi đang rảnh.
+- Từ 1.0.1, khi focus đổi thì giữ trạng thái cũ cho tới khi UI Automation trả lời (trước đây tạm dừng ngay, làm mất dấu ngẫu nhiên; xem W4).
 - Phím tắt chỉ gồm phím bổ trợ phải có **ít nhất hai phím** (vd. Ctrl + Shift); một phím bổ trợ đơn lẻ không được nhận.
 - `EngineConfig.BackspacePerCodePoint` (bật tự động với Unicode tổ hợp) đã làm để xử lý rủi ro Backspace ở mục 4, giai đoạn 7; cần xác nhận hành vi thực tế trên Notepad/Word/Chrome.
 - Chưa làm: chạy KVietKey quyền admin qua Task Scheduler (chỉ cảnh báo khi app foreground chạy quyền cao); `--notepad-test` dạng lệnh của app (thay bằng script PowerShell); phát hiện IME không phải Latin.
@@ -55,7 +98,7 @@ Khác với kế hoạch ban đầu:
 | `isFrontmostAppFullscreen` | `SHQueryUserNotificationState` + so sánh rect cửa sổ với màn hình | |
 | `IsSecureEventInputEnabled` (ô mật khẩu) | UI Automation `IsPassword` của phần tử đang focus (có cache, timeout ngắn) | Windows không có Secure Input toàn cục |
 | `AppCompat` (bundle ID trình duyệt/Electron) | Danh sách exe: `chrome.exe`, `msedge.exe`, `firefox.exe`, `brave.exe`, `opera.exe`, `vivaldi.exe`, `Code.exe`, `slack.exe`, `Discord.exe`, `Notion.exe`, `ms-teams.exe`, `Figma.exe`… | |
-| `selectionLength` (AX) | UIA `TextPattern.GetSelection` | Cho tính năng sửa lỗi autocomplete trên thanh địa chỉ |
+| `FocusTracker` (AX) | `FocusInspector` (UIA: tên lớp, automation ID) | Nhận ra thanh địa chỉ để sửa lỗi lặp chữ do gợi ý |
 | `AccessibilityGuard` | Không cần quyền. Thay bằng cảnh báo khi app foreground chạy quyền admin (UIPI chặn) | |
 | `LaunchAtLogin` (SMAppService) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` | |
 | `Preferences` (UserDefaults + `macros.json`) | `%APPDATA%\KVietKey\settings.json` + `macros.json` | Cùng schema JSON với bản Mac, xuất/nhập qua lại được |
@@ -138,7 +181,7 @@ Mục tiêu: một nguồn sự thật duy nhất cho hành vi engine.
 
 ### Giai đoạn 4 — Lớp Windows (4–5 ngày)
 - **KeyboardHook**: một luồng riêng chạy `SetWindowsHookEx(WH_KEYBOARD_LL)` + `GetMessage`. Callback phải trả về nhanh (Windows tự gỡ hook nếu quá `LowLevelHooksTimeout`). Bỏ qua sự kiện có `LLKHF_INJECTED` + `dwExtraInfo == magic`. Trả `1` để nuốt phím.
-- **Mouse**: `WH_MOUSE_LL` (chỉ lấy sự kiện nhấn nút) để reset engine, tương đương `leftMouseDown` trên Mac.
+- **Mouse**: Raw Input (trước 1.0.1 là `WH_MOUSE_LL`, xem W1), chỉ lấy sự kiện nhấn nút, để reset engine, tương đương `leftMouseDown` trên Mac.
 - **InputSender**: gom Backspace và chuỗi Unicode vào một lần gọi `SendInput` (nguyên tử hơn CGEvent). Tách chuỗi khi cần (cặp surrogate gửi liền nhau). Hỗ trợ `delayMicros` cho Electron: tách nhiều lần `SendInput` + chờ ngắn.
 - **Ký tự gõ ra**: `ToUnicodeEx(vk, scan, keyState, buf, 8, 0x4, GetKeyboardLayout(foregroundThread))`. Bỏ ký tự điều khiển (< 0x20, 0x7F).
 - **ForegroundMonitor**: `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` → `GetWindowThreadProcessId` → `QueryFullProcessImageName`. Bỏ qua cửa sổ của chính KVietKey.
@@ -205,7 +248,7 @@ Mục tiêu: một nguồn sự thật duy nhất cho hành vi engine.
 | UIPI: không gõ được vào app chạy quyền admin | Cảnh báo + tùy chọn chạy quyền cao qua Task Scheduler |
 | Phím Ctrl+Shift xung đột với hệ thống | Onboarding hướng dẫn tắt, gợi ý phím tắt khác |
 | Engine C# lệch hành vi so với Swift | Test vector dùng chung. Mỗi lỗi mới thêm test vào Swift trước rồi xuất lại vector |
-| Autocomplete trình duyệt nuốt Backspace | Bật `browserAutocompleteFix`: kiểm tra vùng chọn qua UIA, gửi `Delete` trước |
+| Autocomplete trình duyệt nuốt Backspace | Bật `browserAutocompleteFix`: ở thanh địa chỉ, gửi ký tự tạm U+202F thay phần gợi ý rồi xóa thêm một lần |
 | Electron mất ký tự khi gửi nhanh | `electronDelayMicros` theo danh sách exe, chỉnh được trong Nâng cao |
 | Antivirus/SmartScreen nghi ngờ keyboard hook | Ký số, mã nguồn mở, không có mã mạng. Ghi chú trong README |
 | Avalonia tray trên Windows thiếu tính năng | Nếu cần thì tự dùng `Shell_NotifyIcon` qua P/Invoke |
@@ -213,4 +256,4 @@ Mục tiêu: một nguồn sự thật duy nhất cho hành vi engine.
 ## 7. Ngoài phạm vi 1.0
 - Chế độ TSF (Text Services Framework) như một IME thật (tương đương InputMethodKit v2 của bản Mac).
 - Cập nhật tự động, winget/Scoop manifest, Microsoft Store (MSIX).
-- Đồng bộ cài đặt giữa máy Mac và Windows (hiện chỉ xuất/nhập JSON thủ công).
+- Tự động đồng bộ cài đặt giữa máy Mac và Windows (hiện dùng file sao lưu chung).

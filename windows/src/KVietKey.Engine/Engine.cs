@@ -41,6 +41,10 @@ public sealed class Engine
 
     public EngineConfig Config { get; set; }
     public MacroTable Macros { get; set; } = new();
+    /// <summary>Ứng dụng biết xử lý <see cref="EngineResult.Template"/>; tắt thì gõ tắt luôn được gõ ra nguyên văn.</summary>
+    public bool ExpandsTemplates { get; set; }
+    /// <summary>Từ (viết thường) người dùng muốn luôn giữ đúng như phím đã gõ, kể cả khi trùng từ tiếng Việt.</summary>
+    public IReadOnlySet<string> KeepWords { get; set; } = new HashSet<string>();
 
     private List<VChar> _chars = [];
     private Tone _tone = Tone.None;
@@ -50,6 +54,42 @@ public sealed class Engine
     /// <summary>Văn bản (đã mã hóa theo bảng mã đích) của từ hiện tại đang có trên màn hình.</summary>
     private string _onScreen = "";
     private CapState _capState = CapState.None;
+    private WordForm _form = WordForm.Automatic;
+    /// <summary>Từ vừa gõ xong và các ký tự ngắt gõ sau nó, để xóa dấu cách là gõ tiếp được.</summary>
+    private (Word Word, string Breaks)? _previous;
+
+    /// <summary>Cách hiện từ đang gõ.</summary>
+    private enum WordForm
+    {
+        /// <summary>Ghép dấu bình thường, khi ngắt từ có thể tự khôi phục.</summary>
+        Automatic,
+        /// <summary>Người dùng đã chọn bản có dấu: không tự khôi phục nữa.</summary>
+        Vietnamese,
+        /// <summary>Đã tự khôi phục phím gốc: gõ thêm chữ cái vẫn giữ nguyên.</summary>
+        Restored,
+        /// <summary>Người dùng đã chọn phím gốc.</summary>
+        TypedKeys,
+    }
+
+    private bool IsLiteral => _form is WordForm.Restored or WordForm.TypedKeys;
+
+    private sealed record Word(List<VChar> Chars, Tone Tone, List<char> Raw, HashSet<char> Undone, bool RawReliable, string OnScreen, WordForm Form);
+
+    private Word SaveWord() => new([.. _chars], _tone, [.. _raw], [.. _undone], _rawReliable, _onScreen, _form);
+
+    private void LoadWord(Word w)
+    {
+        _chars = [.. w.Chars];
+        _tone = w.Tone;
+        _raw.Clear();
+        _raw.AddRange(w.Raw);
+        _undone = [.. w.Undone];
+        _rawReliable = w.RawReliable;
+        _onScreen = w.OnScreen;
+        _form = w.Form;
+    }
+
+    private string RawText => new(_raw.ToArray());
 
     public Engine(EngineConfig? config = null)
     {
@@ -57,6 +97,15 @@ public sealed class Engine
     }
 
     // Trạng thái
+
+    /// <summary>Nạp sẵn từ điển và biên dịch sẵn đường xử lý phím, để phím đầu tiên không bị khựng.</summary>
+    public static void Preload()
+    {
+        var e = new Engine();
+        foreach (var c in "tieengs issue vieet ") e.Process(c);
+        e.Backspace();
+        e.ToggleLastWord();
+    }
 
     /// <summary>Từ đang gõ (Unicode), phục vụ debug/test.</summary>
     public string CurrentWord => RenderUnicode();
@@ -67,6 +116,7 @@ public sealed class Engine
     public void Reset()
     {
         ResetWord();
+        _previous = null;
         _capState = CapState.None;
     }
 
@@ -78,6 +128,7 @@ public sealed class Engine
         _undone.Clear();
         _rawReliable = true;
         _onScreen = "";
+        _form = WordForm.Automatic;
     }
 
     // Xử lý phím
@@ -98,6 +149,15 @@ public sealed class Engine
     {
         char key = input;
         bool isAsciiLetter = char.IsAsciiLetter(input);
+
+        if (IsLiteral)
+        {
+            if (!isAsciiLetter) return ProcessBreak(input);
+            AppendLiteral(input);
+            _raw.Add(input);
+            _onScreen += Config.Charset.Encode(input.ToString());
+            return EngineResult.Pass;
+        }
 
         if (isAsciiLetter && _chars.Count == 0 && _capState == CapState.Armed)
         {
@@ -127,6 +187,7 @@ public sealed class Engine
 
         if (!isAsciiLetter) return ProcessBreak(input);
         AppendLiteral(key);
+        CompleteHorn();
         _raw.Add(key);
         return Refresh(input);
     }
@@ -141,16 +202,35 @@ public sealed class Engine
     public EngineResult ProcessBreak(char input)
     {
         var result = EngineResult.Pass;
+        // Chỉ nhớ từ khi ký tự ngắt nằm cùng dòng và xóa được bằng đúng một Backspace.
+        bool resumable = input is >= ' ' and <= '~';
         if (_chars.Count > 0)
         {
-            if (Config.MacroEnabled && MacroExpansion() is { } expansion)
+            bool expanded = false;
+            if (_form == WordForm.Automatic)
             {
-                result = Replace(expansion);
+                if (Config.MacroEnabled && MacroExpansion() is { } expansion)
+                {
+                    result = ExpandsTemplates && MacroTemplate.IsTemplate(expansion)
+                        ? new EngineResult(Diff(_onScreen, "").Backspaces, "", true) { Template = expansion }
+                        : Replace(expansion);
+                    expanded = true;
+                }
+                else if (_rawReliable && (IsKeptWord() || (Config.AutoRestore && ShouldRestore())))
+                {
+                    result = Replace(RawText);
+                    ShowTypedKeys(WordForm.Restored);
+                }
             }
-            else if (Config.AutoRestore && _rawReliable && _undone.Count == 0 && ShouldRestore())
-            {
-                result = Replace(new string(_raw.ToArray()));
-            }
+            _previous = resumable && !expanded ? (SaveWord(), input.ToString()) : null;
+        }
+        else if (resumable)
+        {
+            if (_previous is { } p) _previous = (p.Word, p.Breaks + input);
+        }
+        else
+        {
+            _previous = null;
         }
         ResetWord();
         UpdateCapState(input);
@@ -160,10 +240,15 @@ public sealed class Engine
     /// <summary>Người dùng nhấn Backspace (phím vẫn được chuyển tiếp tới ứng dụng).</summary>
     public void Backspace()
     {
-        if (_chars.Count == 0) return;
+        if (_chars.Count == 0)
+        {
+            BackspaceOverBreak();
+            return;
+        }
         if (!Config.Charset.SingleBackspacePerLetter())
         {
             ResetWord();
+            _previous = null;
             return;
         }
         // Windows chỉ xóa một code point mỗi lần Backspace: nếu chữ cuối gồm nhiều code point (Unicode tổ hợp)
@@ -174,17 +259,170 @@ public sealed class Engine
             if (elements.Count > 0 && TextElements.CodePoints(elements[^1]) > 1)
             {
                 ResetWord();
+                _previous = null;
                 return;
             }
         }
-        _chars = DisplayChars();
+        if (IsLiteral)
+        {
+            BackspaceInTypedKeys();
+            return;
+        }
+        // Sau một lần Backspace màn hình có thể khác bản dựng lại (thương ⌫⌫ còn "thươ", dựng lại là "thuơ"):
+        // chỉ chuẩn hóa "ươ" → "uơ" khi màn hình đang thật sự hiện như vậy.
+        if (TextElements.Equal(_onScreen, Config.Charset.Encode(RenderUnicode()))) _chars = DisplayChars();
         _chars.RemoveAt(_chars.Count - 1);
+        if (_chars.Count == 0)
+        {
+            ResetWord();
+            return;
+        }
+        var screen = TextElements.Split(_onScreen);
+        _onScreen = string.Concat(screen.Take(screen.Count - 1));
         if (!_chars.Any(c => c.IsVowel)) _tone = Tone.None;
-        _raw.Clear();
-        _raw.AddRange(_chars.Select(c => c.Base));
-        _rawReliable = false;
-        _onScreen = Config.Charset.Encode(RenderUnicode());
-        if (_chars.Count == 0) ResetWord();
+        if (_rawReliable && TypedKeysForCurrentWord() is { } typed)
+        {
+            // Xóa luôn chữ đã gõ lặp để hủy dấu thì việc hủy cũng hết hiệu lực.
+            _raw.Clear();
+            _raw.AddRange(typed.Raw);
+            _undone = typed.Undone;
+        }
+        else
+        {
+            _raw.Clear();
+            _raw.AddRange(_chars.Select(c => c.Upper ? char.ToUpperInvariant(c.Base) : c.Base));
+            // Phần còn lại không có dấu nào thì chính nó là chuỗi phím; nếu có dấu thì không biết chắc đã gõ thế nào.
+            _rawReliable = _tone == Tone.None && _chars.All(c => c.Mark == Mark.None);
+        }
+    }
+
+    /// <summary>Xóa ký tự ngắt ngay sau từ vừa gõ: hết ký tự ngắt thì quay lại gõ tiếp từ đó.</summary>
+    private void BackspaceOverBreak()
+    {
+        if (_previous is not { } p) return;
+        var breaks = p.Breaks[..^1];
+        _capState = CapState.None;
+        if (breaks.Length == 0)
+        {
+            _previous = null;
+            LoadWord(p.Word);
+        }
+        else
+        {
+            _previous = (p.Word, breaks);
+            foreach (var c in breaks) UpdateCapState(c);
+        }
+    }
+
+    private void BackspaceInTypedKeys()
+    {
+        _chars.RemoveAt(_chars.Count - 1);
+        _raw.RemoveAt(_raw.Count - 1);
+        var screen = TextElements.Split(_onScreen);
+        _onScreen = string.Concat(screen.Take(screen.Count - 1));
+        if (_raw.Count == 0)
+        {
+            ResetWord();
+            return;
+        }
+        // Từ tự khôi phục vì gõ nhầm (hocx ⌫⌫j): khi phần còn lại không khác phím gốc thì ghép dấu lại như thường.
+        if (_form != WordForm.Restored) return;
+        var replay = Replaying(_raw);
+        if (replay.RenderUnicode() == RawText) Adopt(replay, WordForm.Automatic);
+    }
+
+    private Engine Replaying(List<char> keys)
+    {
+        var replay = new Engine(Config);
+        foreach (var k in keys) replay.Process(k);
+        return replay;
+    }
+
+    private void Adopt(Engine other, WordForm form)
+    {
+        _chars = other._chars;
+        _tone = other._tone;
+        _undone = other._undone;
+        _form = form;
+    }
+
+    /// <summary>Chuyển từ hiện tại sang hiện đúng các phím đã gõ.</summary>
+    private void ShowTypedKeys(WordForm form)
+    {
+        _chars = _raw.Select(c => new VChar(char.ToLowerInvariant(c), Upper: char.IsUpper(c))).ToList();
+        _tone = Tone.None;
+        _undone = [];
+        _onScreen = Config.Charset.Encode(RawText);
+        _form = form;
+    }
+
+    /// <summary>
+    /// Đổi từ đang gõ (hoặc từ vừa gõ xong) giữa bản có dấu và đúng các phím đã gõ: dât ⇄ data.
+    /// null nếu không có từ nào để đổi hoặc hai bản giống nhau.
+    /// </summary>
+    public EngineResult? ToggleLastWord()
+    {
+        var finished = _chars.Count == 0 ? _previous : null;
+        if (finished is { } f) LoadWord(f.Word);
+        if (_chars.Count == 0) return null;
+        var before = _onScreen;
+        if (IsLiteral)
+        {
+            var replay = Replaying(_raw);
+            if (replay.RenderUnicode() != RawText)
+            {
+                Adopt(replay, WordForm.Vietnamese);
+                _onScreen = Config.Charset.Encode(RenderUnicode());
+            }
+        }
+        else if (_rawReliable && RawText != RenderUnicode())
+        {
+            ShowTypedKeys(WordForm.TypedKeys);
+        }
+        var after = _onScreen;
+        var tail = finished?.Breaks ?? "";
+        if (finished is not null)
+        {
+            _previous = (SaveWord(), tail);
+            ResetWord();
+        }
+        if (after == before) return null;
+        var (backspaces, text) = Diff(before + tail, after + tail);
+        return new EngineResult(backspaces, text, false);
+    }
+
+    /// <summary>
+    /// Chuỗi phím gốc của phần từ còn lại sau khi xóa chữ cuối: bỏ bớt một hoặc hai phím đã gõ (chữ cái và phím dấu của nó)
+    /// sao cho gõ lại ra đúng từ hiện tại. null nếu không tìm được.
+    /// </summary>
+    private (List<char> Raw, HashSet<char> Undone)? TypedKeysForCurrentWord()
+    {
+        var target = RenderUnicode();
+        var replay = new Engine(Config);
+        bool Matches(List<char> keys)
+        {
+            replay.Reset();
+            foreach (var k in keys) replay.Process(k);
+            return replay._tone == _tone && replay.RenderUnicode() == target;
+        }
+        for (int i = _raw.Count - 1; i >= 0; i--)
+        {
+            var keys = new List<char>(_raw);
+            keys.RemoveAt(i);
+            if (Matches(keys)) return (keys, [.. replay._undone]);
+        }
+        if (_raw.Count > 12) return null;
+        for (int j = _raw.Count - 1; j >= 0; j--)
+        {
+            for (int i = j - 1; i >= 0; i--)
+            {
+                var keys = new List<char>(_raw);
+                keys.RemoveAt(j);
+                keys.RemoveAt(i);
+                if (Matches(keys)) return (keys, [.. replay._undone]);
+            }
+        }
+        return null;
     }
 
     // Áp dụng hành động
@@ -212,6 +450,17 @@ public sealed class Engine
 
     private void AppendLiteral(char key) =>
         _chars.Add(new VChar(char.ToLowerInvariant(key), Upper: char.IsUpper(key)));
+
+    /// <summary>
+    /// Tiếng Việt không có vần "ưo": gõ o sau ư là muốn "ươ" (dduwocj → được, nguwoif → người).
+    /// Không áp dụng cho ư sinh từ phím w đứng một mình, vì đó thường là từ tiếng Anh (two, word).
+    /// </summary>
+    private void CompleteHorn()
+    {
+        int n = _chars.Count;
+        if (n < 2 || _chars[n - 1].Base != 'o' || _chars[n - 2] is not { Base: 'u', Mark: Mark.Horn, FromW: false } || !SpellGate()) return;
+        _chars[n - 1] = _chars[n - 1] with { Mark = Mark.Horn, AutoHorn = true };
+    }
 
     private bool SpellGate() =>
         !Config.SpellCheck || SpellChecker.InitialIsValid(_chars, Config.AllowZFWJ);
@@ -337,6 +586,12 @@ public sealed class Engine
         {
             var u = _chars[p];
             var o = _chars[p + 1];
+            if (o.AutoHorn)
+            {
+                // Chữ ơ đã được tự móc: nhận phím móc gõ thêm (uwow) mà không đổi gì.
+                _chars[p + 1] = o with { AutoHorn = false };
+                return true;
+            }
             if (u.Mark == Mark.Horn && o.Mark == Mark.Horn)
             {
                 SetMark(p, Mark.None);
@@ -510,9 +765,17 @@ public sealed class Engine
     private string? MacroExpansion() =>
         Macros.IsEmpty ? null : Macros.Expand(new string(_raw.ToArray()), Config.MacroKeepCase);
 
+    private bool IsKeptWord() =>
+        KeepWords.Count > 0 && KeepWords.Contains(RawText.ToLowerInvariant()) && RawText != RenderUnicode();
+
     private bool ShouldRestore()
     {
-        if (new string(_raw.ToArray()) == RenderUnicode()) return false;
+        var typed = new string(_raw.ToArray());
+        if (typed == RenderUnicode()) return false;
+        var lower = typed.ToLowerInvariant();
+        if (EnglishWords.Plain.Contains(lower)) return true;
+        // Đã hủy dấu (tesst → test) là cố ý, trừ khi chuỗi phím đúng là một từ tiếng Anh có chữ lặp (issue, error).
+        if (_undone.Count > 0) return EnglishWords.ContainsDoubled(lower);
         return !SpellChecker.IsValid(DisplayChars(), _tone, Config.AllowZFWJ);
     }
 

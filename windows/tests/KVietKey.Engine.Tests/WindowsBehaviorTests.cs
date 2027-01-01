@@ -76,6 +76,46 @@ public class WindowsBehaviorTests
         }
     }
 
+    /// <summary>Cùng các ca với <c>testToggleLastWord</c> của bản Swift (vector không ghi được thao tác này).</summary>
+    [Theory]
+    [InlineData("car ", "", "car ")]
+    [InlineData("data ", "", "dât ")]
+    [InlineData("keep", "s ", "keeps ")]
+    [InlineData("off, ", "", "off, ")]
+    [InlineData("Test.", " tieengs ", "Test. tiếng ")]
+    [InlineData("windows ", "", "ưindớ ")]
+    [InlineData("windows", " ", "windows ")]
+    [InlineData("xin ", "", "xin ")]
+    public void ToggleLastWordSwitchesBetweenVietnameseAndTypedKeys(string keys, string more, string expected)
+    {
+        var t = new Typist();
+        t.Type(keys);
+        t.ToggleLastWord();
+        t.Type(more);
+        Assert.Equal(expected, t.Screen);
+    }
+
+    [Fact]
+    public void KeepWordsAlwaysStayAsTyped()
+    {
+        var t = new Typist();
+        t.Engine.KeepWords = new HashSet<string> { "car", "test" };
+        t.Type("car Test cary tesst ");
+        Assert.Equal("car Test cảy test ", t.Screen);
+    }
+
+    [Fact]
+    public void ChosenFormIsNotRestoredAgain()
+    {
+        var t = new Typist();
+        t.Type("windows ");
+        t.ToggleLastWord();
+        t.Type("\b ");
+        Assert.Equal("ưindớ ", t.Screen);
+        t.Engine.Reset();
+        Assert.Null(t.Engine.ToggleLastWord());
+    }
+
     [Fact]
     public void SupplementaryPlaneBreakCharacterDoesNotCrash()
     {
