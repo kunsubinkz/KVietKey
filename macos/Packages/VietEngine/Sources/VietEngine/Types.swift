@@ -37,6 +37,8 @@ struct VChar: Equatable {
     var upper = false
     /// Ký tự `ư` sinh ra từ phím `w` đứng một mình (để gõ `ww` hoàn tác về `w`).
     var fromW = false
+    /// Chữ `ơ` được tự móc vì đứng sau `ư`; phím móc gõ thêm cho nó (`uwow`) được nhận mà không đổi gì.
+    var autoHorn = false
 
     var isVowel: Bool { "aeiouy".contains(base) }
 
@@ -73,8 +75,10 @@ public struct EngineResult: Equatable, Sendable {
     public var text: String
     /// `true` nếu phím gốc vẫn phải được chuyển tiếp tới ứng dụng (sau phần thay thế, nếu có).
     public var passthrough: Bool
+    /// Nội dung gõ tắt có biến hoặc nhiều dòng, phải xử lý bằng `MacroTemplate` rồi gõ ra sau khi xóa (khi đó `text` rỗng).
+    public var template: String?
 
-    public var isEmpty: Bool { backspaces == 0 && text.isEmpty }
+    public var isEmpty: Bool { backspaces == 0 && text.isEmpty && template == nil }
 
     public static let pass = EngineResult(backspaces: 0, text: "", passthrough: true)
 }

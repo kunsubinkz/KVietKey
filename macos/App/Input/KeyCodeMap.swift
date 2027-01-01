@@ -24,6 +24,9 @@ enum KeyCode {
     /// Phím kết thúc từ nhưng vẫn được chuyển tiếp nguyên vẹn.
     static let wordBreakers: Set<Int> = [returnKey, keypadEnter, tab]
 
+    /// ⌘L, ⌘T, ⌘N: đưa con trỏ vào thanh địa chỉ của trình duyệt.
+    static let addressBarShortcuts: Set<Int> = [37, 17, 45]
+
     private static let names: [Int: String] = [
         space: "Space", returnKey: "↩", tab: "⇥", delete: "⌫", escape: "⎋",
         0: "A", 11: "B", 8: "C", 2: "D", 14: "E", 3: "F", 5: "G", 4: "H", 34: "I", 38: "J",

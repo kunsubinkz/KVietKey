@@ -7,9 +7,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusBar: StatusBarController!
     private var settingsWindow: SettingsWindowController!
     private var onboarding: OnboardingWindowController!
+    private let hud = ToggleHUD()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        controller = InputController(prefs: prefs)
+        controller = InputController(prefs: prefs, stats: InputStats(file: InputStats.defaultFile))
         settingsWindow = SettingsWindowController(prefs: prefs, controller: controller)
         onboarding = OnboardingWindowController(prefs: prefs) { [weak self] in self?.startInput() }
         statusBar = StatusBarController(
@@ -18,6 +19,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quit: { NSApp.terminate(nil) }
         )
         controller.onStateChange = { [weak self] in self?.statusBar.refresh() }
+        controller.onHotkeyToggle = { [weak self] vietnamese in
+            guard let self, self.prefs.settings.showToggleHUD else { return }
+            self.hud.show(vietnamese: vietnamese)
+        }
+        controller.onToolsHotkey = { [weak self] in
+            ClipboardTools.popUp { ok in
+                if ok { self?.hud.show(message: tr("Đã đổi, dán để dùng", "Done, paste to use")) } else { NSSound.beep() }
+            }
+        }
 
         let trusted = AccessibilityGuard.isTrusted
         if trusted { startInput() }

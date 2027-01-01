@@ -1,6 +1,6 @@
 # KVietKey
 
-Bộ gõ tiếng Việt cho macOS (Apple Silicon, viết bằng Swift) và Windows 10/11 (x64, ARM64, viết bằng C#). Phiên bản 1.0.0. Tác giả: kunsubin.
+Bộ gõ tiếng Việt cho macOS (Apple Silicon, viết bằng Swift) và Windows 10/11 (x64, ARM64, viết bằng C#). Phiên bản 1.0.1. Tác giả: kunsubin.
 Hướng dẫn sử dụng có hình ảnh: [KVietKey-Huong-dan-su-dung.docx](KVietKey-Huong-dan-su-dung.docx).
 
 | Nền tảng | Thư mục | Ghi chú |
@@ -13,7 +13,8 @@ Hai bản dùng chung hành vi gõ: bộ test Swift xuất test vector JSON đ�
 - Kiểu gõ: Telex, VNI, VIQR, Telex + VNI (gõ dấu sau từ được: nhapaj → nhập, dudowcj → được). Bảng mã: Unicode dựng sẵn/tổ hợp, TCVN3, VNI Windows, VISCII, CP1258.
 - Đặt dấu kiểu cũ/mới, bỏ dấu tự do, kiểm tra chính tả, tự khôi phục từ tiếng Anh, gõ tắt, viết hoa đầu câu.
 - Cài đặt theo từng ứng dụng, tự tạm dừng ở ô mật khẩu và app toàn màn hình.
-- Không có mã mạng; không lưu hay gửi nội dung gõ.
+- Từ điển tiếng Anh, phím đổi lại từ vừa gõ, gõ tắt có biến và nhiều dòng, công cụ văn bản, sao lưu chung giữa Mac và Windows, trang Chẩn đoán.
+- Không có mã mạng; không lưu hay gửi nội dung gõ. Số liệu chẩn đoán (chỉ có số đếm, thời gian, tên app chậm) nằm trên máy.
 
 Phần còn lại của tài liệu này nói về bản macOS (chạy lệnh trong thư mục `macos/`).
 

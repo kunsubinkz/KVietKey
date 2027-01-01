@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import VietEngine
 
 enum SettingsTab: Hashable, CaseIterable {
-    case basic, typing, apps, macros, advanced, about
+    case basic, typing, apps, macros, advanced, diagnostics, about
 
     var title: String {
         switch self {
@@ -13,6 +13,7 @@ enum SettingsTab: Hashable, CaseIterable {
         case .apps: return tr("Ứng dụng", "Apps")
         case .macros: return tr("Gõ tắt", "Macros")
         case .advanced: return tr("Nâng cao", "Advanced")
+        case .diagnostics: return tr("Chẩn đoán", "Diagnostics")
         case .about: return tr("Giới thiệu", "About")
         }
     }
@@ -24,6 +25,7 @@ enum SettingsTab: Hashable, CaseIterable {
         case .apps: return "square.grid.2x2"
         case .macros: return "bolt"
         case .advanced: return "shield"
+        case .diagnostics: return "stethoscope"
         case .about: return "info.circle"
         }
     }
@@ -98,6 +100,7 @@ struct SettingsView: View {
         case .apps: AppsPage(prefs: prefs)
         case .macros: MacroPage(prefs: prefs)
         case .advanced: AdvancedPage(prefs: prefs)
+        case .diagnostics: DiagnosticsPage(controller: controller)
         case .about: AboutPage()
         }
     }
@@ -144,7 +147,7 @@ struct SettingsView: View {
     }
 }
 
-private struct PageScaffold<Trailing: View, Content: View>: View {
+struct PageScaffold<Trailing: View, Content: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder var trailing: Trailing
@@ -171,13 +174,13 @@ extension PageScaffold where Trailing == EmptyView {
     }
 }
 
-private struct CardTitle: View {
+struct CardTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View { Text(text).font(.kv(14, .semibold)).foregroundStyle(KV.ink) }
 }
 
-private struct Hint: View {
+struct Hint: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
@@ -216,6 +219,8 @@ private struct BasicPage: View {
                     get: { prefs.settings.launchAtLogin },
                     set: { prefs.settings.launchAtLogin = $0; LaunchAtLogin.set($0) }))
                 KToggleRow(title: tr("Phát âm thanh khi chuyển chế độ", "Play a sound when switching"), isOn: $prefs.settings.soundOnToggle)
+                KToggleRow(title: tr("Báo V / E gần con trỏ khi chuyển bằng phím tắt", "Show V / E near the cursor when switching by shortcut"),
+                           isOn: $prefs.settings.showToggleHUD)
                 KToggleRow(title: tr("Hiện biểu tượng V / E trên thanh menu", "Show V / E icon in the menu bar"),
                            isOn: $prefs.settings.showMenuBarIcon, divider: false)
             }
@@ -225,6 +230,8 @@ private struct BasicPage: View {
 
 struct HotkeyRecorder: View {
     @Binding var hotkey: Hotkey
+    /// Chỉ nhận tổ hợp có phím thường và cho phép bỏ trống.
+    var optional = false
     @State private var recording = false
     @State private var monitor: Any?
     @State private var maxModifiers: UInt64 = 0
@@ -234,10 +241,16 @@ struct HotkeyRecorder: View {
             if recording {
                 Text(tr("Nhấn tổ hợp phím… (Esc để hủy)", "Press shortcut… (Esc to cancel)"))
                     .font(.kv(13)).foregroundStyle(KV.text2).frame(height: 36)
+            } else if hotkey.isNone {
+                Text(tr("Chưa đặt", "Not set")).font(.kv(13)).foregroundStyle(KV.muted).frame(height: 36)
             } else {
                 KeyCaps(hotkey: hotkey)
             }
             Spacer()
+            if optional, !recording, !hotkey.isNone {
+                Button(tr("Bỏ", "Clear")) { hotkey = .none }
+                    .buttonStyle(.plain).font(.kv(13, .semibold)).foregroundStyle(KV.muted)
+            }
             Button { recording ? stop() : start() } label: {
                 Text(recording ? tr("Hủy", "Cancel") : tr("Ghi phím mới", "Record new shortcut"))
                     .font(.kv(13, .semibold)).foregroundStyle(KV.blue).lineLimit(1).fixedSize()
@@ -252,6 +265,7 @@ struct HotkeyRecorder: View {
 
     private func start() {
         recording = true
+        Hotkey.recording.withLock { $0 = true }
         maxModifiers = 0
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { event in
             let mods = UInt64(event.modifierFlags.rawValue) & Hotkey.relevantMask
@@ -264,7 +278,7 @@ struct HotkeyRecorder: View {
                 return nil
             }
             if mods == 0 {
-                if maxModifiers.nonzeroBitCount >= 1 {
+                if !optional, maxModifiers.nonzeroBitCount >= 1 {
                     hotkey = Hotkey(modifiers: maxModifiers, keyCode: nil)
                     stop()
                 }
@@ -276,6 +290,7 @@ struct HotkeyRecorder: View {
     }
 
     private func stop() {
+        if recording { Hotkey.recording.withLock { $0 = false } }
         recording = false
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -286,6 +301,12 @@ struct HotkeyRecorder: View {
 
 private struct TypingPage: View {
     @ObservedObject var prefs: Preferences
+    @State private var keepWords = ""
+
+    /// Chỉ giữ chữ cái ASCII: đó là những phím engine theo dõi trong một từ.
+    static func words(in text: String) -> [String] {
+        text.lowercased().split { !($0.isASCII && $0.isLetter) }.map(String.init)
+    }
 
     var body: some View {
         PageScaffold(title: tr("Gõ tiếng Việt", "Typing"),
@@ -297,6 +318,16 @@ private struct TypingPage: View {
                            isOn: $prefs.settings.freeMarking, divider: false)
             }
             KCard(padding: EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20), spacing: 0) {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr("Phím đổi lại từ vừa gõ", "Revert last word shortcut")).font(.kv(14, .medium)).foregroundStyle(KV.ink)
+                        Text(tr("Đổi qua lại giữa bản có dấu và phím gốc: cả ⇄ car", "Switch between accented and typed form: cả ⇄ car"))
+                            .font(.kv(12)).foregroundStyle(KV.muted)
+                    }
+                    HotkeyRecorder(hotkey: $prefs.settings.restoreHotkey, optional: true)
+                }
+                .padding(.vertical, 6)
+                Rectangle().fill(KV.soft).frame(height: 1)
                 KToggleRow(title: tr("Kiểm tra chính tả", "Spell check"),
                            subtitle: tr("Không biến đổi từ ngoại ngữ như class, show", "Don't transform foreign words like class, show"),
                            isOn: $prefs.settings.spellCheck)
@@ -310,6 +341,18 @@ private struct TypingPage: View {
             KCard(padding: EdgeInsets(top: 6, leading: 20, bottom: 6, trailing: 20), spacing: 0) {
                 KToggleRow(title: tr("Viết hoa chữ đầu câu", "Capitalize first letter of sentences"), isOn: $prefs.settings.autoCapitalize)
                 KToggleRow(title: tr("Bật gõ tắt", "Enable macros"), isOn: $prefs.settings.macroEnabled, divider: false)
+            }
+            KCard(spacing: 8) {
+                CardTitle(tr("Từ luôn giữ nguyên", "Words to keep as typed"))
+                TextField("car list test", text: $keepWords, axis: .vertical)
+                    .textFieldStyle(.plain).font(.kv(14)).foregroundStyle(KV.ink).lineLimit(1...4)
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(KV.bg))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(KV.border2, lineWidth: 1))
+                    .onAppear { keepWords = prefs.settings.keepWords.joined(separator: " ") }
+                    .onChange(of: keepWords) { prefs.settings.keepWords = Self.words(in: $0) }
+                Hint(tr("Cách nhau bằng dấu cách. Dùng cho từ tiếng Anh trùng từ tiếng Việt: thêm car thì sẽ không ra “cả” khi gõ car.",
+                        "Separated by spaces. For English words that collide with Vietnamese: add car and typing car no longer gives “cả”."))
             }
         }
     }
@@ -343,8 +386,42 @@ private struct AppsPage: View {
                 optionCard(tr("Nhớ trạng thái cuối theo từng ứng dụng", "Remember last state per app"), $prefs.settings.rememberAppState)
                 optionCard(tr("Tự tắt khi ứng dụng toàn màn hình", "Pause for full-screen apps"), $prefs.settings.disableInFullscreen)
             }
+            if prefs.settings.rememberAppState {
+                optionCard(tr("Ứng dụng mới theo chế độ Việt/Anh đang dùng (tắt: luôn bắt đầu bằng tiếng Việt)",
+                              "New apps follow the current Vietnamese/English mode (off: always start in Vietnamese)"),
+                           $prefs.settings.newAppsFollowCurrent)
+            }
+            if !suggestions.isEmpty { suggestionCard }
             appTable
         }
+    }
+
+    /// Công cụ lập trình đã cài mà chưa có quy tắc riêng.
+    private var suggestions: [String] {
+        guard !prefs.settings.appSuggestionsDismissed else { return [] }
+        return AppCompat.developerTools.filter {
+            prefs.settings.appRules[$0] == nil && NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
+        }
+    }
+
+    private var suggestionCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tr("Đặt sẵn tiếng Anh cho công cụ lập trình?", "Use English in developer tools?")).font(.kv(14, .semibold)).foregroundStyle(KV.ink)
+                Text(suggestions.map(AppInfo.name(for:)).joined(separator: ", ")).font(.kv(12)).foregroundStyle(KV.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            Button(tr("Bỏ qua", "Dismiss")) { prefs.settings.appSuggestionsDismissed = true }.buttonStyle(KOutlineButton())
+            Button(tr("Áp dụng", "Apply")) {
+                var rules = prefs.settings.appRules
+                for id in suggestions { rules[id] = AppRule(mode: .english) }
+                prefs.settings.appRules = rules
+            }
+            .buttonStyle(KPrimaryButton(height: 38))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 14).fill(KV.banner))
     }
 
     private func optionCard(_ title: String, _ binding: Binding<Bool>) -> some View {
@@ -363,9 +440,9 @@ private struct AppsPage: View {
         KCard(padding: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20), spacing: 0) {
             HStack {
                 Text(tr("Ứng dụng", "App")).frame(maxWidth: .infinity, alignment: .leading)
-                Text(tr("Chế độ", "Mode")).frame(width: 190, alignment: .leading)
+                Text(tr("Chế độ", "Mode")).frame(width: 226, alignment: .leading)
                 Text(tr("Bảng mã", "Charset")).frame(width: 110, alignment: .leading)
-                Spacer().frame(width: 28)
+                Spacer().frame(width: 60)
             }
             .font(.kv(12, .semibold)).foregroundStyle(KV.muted)
             .frame(height: 38)
@@ -407,7 +484,9 @@ private struct AppRow: View {
     let rule: AppRule
     let tileIndex: Int
 
-    private var mode: AppMode { rule.mode == .auto ? .vietnamese : rule.mode }
+    @State private var showSending = false
+
+    private var mode: AppMode { rule.mode }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -425,12 +504,14 @@ private struct AppRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 3) {
+                modeButton(tr("Nhớ", "Last"), .auto, selectedBg: .white, selectedFg: KV.navy, shadow: true)
+                    .help(tr("Dùng chế độ gần nhất của ứng dụng này", "Use this app's last mode"))
                 modeButton(tr("Việt", "VI"), .vietnamese, selectedBg: KV.blue, selectedFg: .white)
                 modeButton(tr("Anh", "EN"), .english, selectedBg: .white, selectedFg: KV.navy, shadow: true)
                 modeButton(tr("Tắt", "Off"), .off, selectedBg: KV.navy, selectedFg: .white)
             }
             .padding(3)
-            .frame(width: 190)
+            .frame(width: 226)
             .background(RoundedRectangle(cornerRadius: 10).fill(KV.soft))
 
             Group {
@@ -454,6 +535,14 @@ private struct AppRow: View {
             .frame(width: 110, alignment: .leading)
             .padding(.leading, 4)
 
+            Button { showSending = true } label: {
+                Image(systemName: "gauge.with.dots.needle.33percent").font(.system(size: 13))
+                    .foregroundStyle(rule.sending == nil && rule.delayMicros == nil ? KV.muted : KV.blue).frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .help(tr("Cách gửi phím", "Key sending"))
+            .popover(isPresented: $showSending, arrowEdge: .bottom) { sendingOptions }
+
             Button { prefs.settings.appRules.removeValue(forKey: id) } label: {
                 Image(systemName: "trash").font(.system(size: 13)).foregroundStyle(KV.muted).frame(width: 28, height: 28)
             }
@@ -461,6 +550,35 @@ private struct AppRow: View {
             .help(tr("Xóa khỏi danh sách", "Remove from list"))
         }
         .frame(height: 56)
+    }
+
+    private var detectedElectron: Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id).map { AppCompat.detectKind(of: id, at: $0) == .electron } ?? false
+    }
+
+    private var sendingOptions: some View {
+        let slow = rule.sending.map { $0 == .slow } ?? detectedElectron
+        return VStack(alignment: .leading, spacing: 10) {
+            CardTitle(tr("Cách gửi phím tới \(name)", "How keys are sent to \(name)"))
+            KSegmented(options: [(SendingMode?.none, tr("Tự động", "Automatic")), (.fast, tr("Nhanh", "Fast")), (.slow, tr("Chậm", "Slow"))],
+                       selection: Binding(get: { rule.sending }, set: { v in update { $0.sending = v } }))
+            Hint(detectedElectron ? tr("Nhận ra là ứng dụng Electron, tự động = chậm.", "Detected as an Electron app, automatic = slow.")
+                                  : tr("Ứng dụng thường, tự động = nhanh. Chọn Chậm nếu chữ hay bị lặp hoặc mất.",
+                                       "Regular app, automatic = fast. Pick Slow if letters get repeated or lost."))
+            if slow {
+                let delay = rule.delayMicros ?? prefs.settings.electronDelayMicros
+                Text(tr("Độ trễ mỗi bước: \(delay) µs", "Delay per step: \(delay) µs") + (rule.delayMicros == nil ? tr(" (chung)", " (shared)") : ""))
+                    .font(.kv(13, .medium)).foregroundStyle(KV.ink)
+                Slider(value: Binding(get: { Double(delay) }, set: { v in update { $0.delayMicros = Int(v) } }), in: 0...10000, step: 250).tint(KV.blue)
+                if rule.delayMicros != nil {
+                    Button(tr("Dùng độ trễ chung", "Use shared delay")) { update { $0.delayMicros = nil } }.buttonStyle(KOutlineButton())
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: 340)
+        .background(Color.white)
+        .environment(\.colorScheme, .light)
     }
 
     private func modeButton(_ title: String, _ value: AppMode, selectedBg: Color, selectedFg: Color, shadow: Bool = false) -> some View {
@@ -508,7 +626,7 @@ private struct MacroPage: View {
         PageScaffold(title: tr("Gõ tắt", "Macros"),
                      subtitle: tr("Gõ từ viết tắt rồi nhấn cách để mở rộng thành cả cụm.", "Type an abbreviation then press space to expand it.")) {
             HStack(spacing: 8) {
-                Button(tr("Nhập .txt", "Import .txt")) { importFile() }.buttonStyle(KOutlineButton())
+                Button(tr("Nhập file", "Import")) { importFile() }.buttonStyle(KOutlineButton())
                 Button(tr("Xuất .txt", "Export .txt")) { exportFile() }.buttonStyle(KOutlineButton())
             }
         } content: {
@@ -539,7 +657,7 @@ private struct MacroPage: View {
                             .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(RoundedRectangle(cornerRadius: 8).fill(KV.soft2))
                             .frame(width: 130, alignment: .leading)
-                        Text(row.value).font(.kv(14, .medium)).foregroundStyle(KV.ink)
+                        Text(row.value.replacingOccurrences(of: "\n", with: " ⏎ ")).font(.kv(14, .medium)).foregroundStyle(KV.ink)
                             .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
                         HStack(spacing: 4) {
                             iconButton("pencil", tr("Sửa \(row.key)", "Edit \(row.key)")) {
@@ -587,9 +705,13 @@ private struct MacroPage: View {
     private func importFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText]
-        guard panel.runModal() == .OK, let url = panel.url, let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        guard let imported = MacroTable.parse(data: data), !imported.isEmpty else {
+            NSSound.beep()
+            return
+        }
         var merged = prefs.macros
-        merged.merge(MacroTable.parse(text: text))
+        merged.merge(imported)
         prefs.macros = merged
     }
 
@@ -619,7 +741,19 @@ private struct MacroEditSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(tr("Mở rộng thành", "Expands to")).font(.kv(12, .semibold)).foregroundStyle(KV.muted)
-                field($edit.value, placeholder: "Việt Nam")
+                TextEditor(text: $edit.value)
+                    .font(.kv(14)).foregroundStyle(KV.ink).scrollContentBackground(.hidden)
+                    .padding(.horizontal, 9).padding(.vertical, 10).frame(height: 96)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(KV.bg))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(KV.border2, lineWidth: 1))
+                HStack(spacing: 6) {
+                    ForEach(["{ngày}", "{giờ}", "{thứ}", "{clipboard}", "{con trỏ}"], id: \.self) { token in
+                        Button(token) { edit.value += token }
+                            .buttonStyle(.plain).font(.kv(12, .semibold)).foregroundStyle(KV.blue)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(KV.soft2))
+                    }
+                }
             }
             HStack {
                 Spacer()
@@ -653,16 +787,16 @@ private struct MacroEditSheet: View {
 
 // MARK: - Nâng cao
 
-private struct AdvancedPage: View {
+struct AdvancedPage: View {
     @ObservedObject var prefs: Preferences
     @State private var conflicts: [String] = []
 
     var body: some View {
         PageScaffold(title: tr("Nâng cao", "Advanced"),
-                     subtitle: tr("Tương thích theo ứng dụng và công cụ chẩn đoán.", "Per-app compatibility and diagnostics.")) {
+                     subtitle: tr("Tương thích theo ứng dụng và ngôn ngữ.", "Per-app compatibility and language.")) {
             KCard(padding: EdgeInsets(top: 6, leading: 20, bottom: 14, trailing: 20), spacing: 0) {
-                KToggleRow(title: tr("Sửa lỗi gợi ý của trình duyệt", "Fix browser autocomplete"),
-                           subtitle: tr("Thanh địa chỉ và ô tìm kiếm của Chrome, Safari, Edge…", "Address bars and search boxes in Chrome, Safari, Edge…"),
+                KToggleRow(title: tr("Sửa lỗi lặp chữ do gợi ý", "Fix duplicates from autocomplete"),
+                           subtitle: tr("Thanh địa chỉ của Chrome, Safari, Edge… và Spotlight", "Address bars in Chrome, Safari, Edge… and Spotlight"),
                            isOn: $prefs.settings.browserAutocompleteFix)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(tr("Độ trễ cho ứng dụng Electron (Slack, Discord, VS Code…): \(prefs.settings.electronDelayMicros) µs",
@@ -694,11 +828,20 @@ private struct AdvancedPage: View {
                 KSegmented(options: [(AppLanguage.auto, tr("Tự động", "Automatic")), (.vi, "Tiếng Việt"), (.en, "English")],
                            selection: $prefs.settings.language)
             }
+            KCard(spacing: 10) {
+                CardTitle(tr("Phím tắt mở công cụ cho văn bản đã copy", "Shortcut for copied text tools"))
+                HotkeyRecorder(hotkey: $prefs.settings.toolsHotkey, optional: true)
+                Hint(tr("Bỏ dấu, tạo slug, đổi hoa/thường, chuyển mã. Cũng có trong menu Bảng mã trên thanh menu.",
+                        "Remove accents, make a slug, change case, convert charset. Also in the Charset menu of the menu bar panel."))
+            }
             HStack {
+                Button(tr("Sao lưu ra file…", "Back up to file…")) { Backup.saveWithPanel(prefs) }.buttonStyle(KOutlineButton())
+                Button(tr("Khôi phục từ file…", "Restore from file…")) { Backup.restoreWithPanel(prefs) }.buttonStyle(KOutlineButton())
                 Button(tr("Khôi phục cài đặt mặc định", "Reset to defaults")) {
                     var fresh = Settings()
                     fresh.onboardingDone = true
                     fresh.appRules = prefs.settings.appRules
+                    fresh.keepWords = prefs.settings.keepWords
                     prefs.settings = fresh
                 }
                 .buttonStyle(KOutlineButton())

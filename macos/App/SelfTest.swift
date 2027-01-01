@@ -18,6 +18,7 @@ enum SelfTest {
         settingsPersistence()
         senderChunks()
         hotkeyAndIcon()
+        InputSelfTest.run(check)
         eventTapAvailability()
         print(failures == 0 ? "\nSELFTEST OK" : "\nSELFTEST FAILED (\(failures))")
         return failures == 0 ? 0 : 1
@@ -166,7 +167,7 @@ enum LiveTest {
             let end = Date().addingTimeInterval(seconds)
             while let e = app.nextEvent(matching: .any, until: end, inMode: .default, dequeue: true) { app.sendEvent(e) }
         }
-        InputController.trace = { log += $0 + "\n" }
+        InputController.trace = { line in DispatchQueue.main.async { log += line + "\n" } }  // gọi từ luồng của tap
 
         let suite = UserDefaults(suiteName: "vn.kvietkey.livetest")!
         suite.removePersistentDomain(forName: "vn.kvietkey.livetest")
@@ -291,7 +292,7 @@ enum LiveTest {
                 mod(59, false, [])
                 pump(0.1)
             }
-            let me = controller.frontmostBundleID ?? Bundle.main.bundleIdentifier ?? "vn.kvietkey.app"
+            let me = controller.monitor.frontmostBundleID ?? Bundle.main.bundleIdentifier ?? "vn.kvietkey.app"
             log += "quy tắc theo ứng dụng áp cho: \(me)\n"
             func reset(_ configure: (inout Settings) -> Void = { _ in }) {
                 var s = Settings()
@@ -299,8 +300,8 @@ enum LiveTest {
                 configure(&s)
                 controller.setVietnamese(true, userInitiated: false)
                 prefs.settings = s
-                controller.engine.macros = MacroTable()
-                controller.engine.reset()
+                controller.withEngine { $0.macros = MacroTable() }
+                controller.withEngine { $0.reset() }
                 textView.string = ""
                 for _ in 0..<30 where !win.isKeyWindow || win.firstResponder !== textView {
                     app.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil); win.makeFirstResponder(textView); pump(0.1)
@@ -315,13 +316,13 @@ enum LiveTest {
             pump(0.5)
 
             let macroTable = MacroTable(entries: ["vn": "Việt Nam", "hn": "Hà Nội", "tphcm": "Thành phố Hồ Chí Minh"])
-            reset(); controller.engine.macros = macroTable
+            reset(); controller.withEngine { $0.macros = macroTable }
             type("vn hn tphcm "); expect("Gõ tắt: vn hn tphcm", "Việt Nam Hà Nội Thành phố Hồ Chí Minh ")
-            reset(); controller.engine.macros = macroTable
+            reset(); controller.withEngine { $0.macros = macroTable }
             type("VN "); expect("Gõ tắt giữ hoa: VN → VIỆT NAM", "VIỆT NAM ")
-            reset(); controller.engine.macros = macroTable
+            reset(); controller.withEngine { $0.macros = macroTable }
             type("vn, hn."); expect("Gõ tắt kết thúc bằng dấu câu", "Việt Nam, Hà Nội.")
-            reset(); controller.engine.macros = macroTable
+            reset(); controller.withEngine { $0.macros = macroTable }
             type("vnx "); expect("Gõ tắt không kích hoạt khi gõ dài hơn (vnx)", "vnx ")
 
             reset(); type("tieengs<<t"); expect("Backspace giữa từ: tiếng ⌫⌫ t → tiết", "tiết")
@@ -391,7 +392,7 @@ enum LiveTest {
                     pump(0.1)
                 }
                 textView.string = ""
-                controller.engine.reset()
+                controller.withEngine { $0.reset() }
                 log += "== \(label): \(input)\n"
                 pump(0.2)
                 for ch in input { press(ch); pump(delayMs / 1000) }

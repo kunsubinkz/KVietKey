@@ -33,7 +33,7 @@ enum TextEditTest {
         let controller = InputController(prefs: prefs)
         var trace = ""
         var log = ""
-        if argv.contains("--trace") { InputController.trace = { trace += $0 + "\n" } }
+        if argv.contains("--trace") { InputController.trace = { line in DispatchQueue.main.async { trace += line + "\n" } } }
         guard controller.start() else { fail("NO-PERMISSION: event tap không tạo được\n", code: 2) }
 
         if let path = arg("--expected"), let exp = try? String(contentsOfFile: path, encoding: .utf8) {
@@ -92,7 +92,7 @@ enum TextEditTest {
         pump(1.2)
         for _ in 0..<20 where focusedTextArea() == nil { pump(0.2) }
         guard focusedTextArea() != nil else { fail("ABORT: ô soạn thảo của TextEdit không nhận focus (có thể đang hiện hộp thoại)\n", code: 3) }
-        controller.engine.reset()
+        controller.withEngine { $0.reset() }
         pump(0.3)
 
         var pendingUp: (CGKeyCode, CGEventFlags, Character?)?
