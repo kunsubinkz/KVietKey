@@ -61,7 +61,7 @@ internal sealed class SingleInstance : IDisposable
                 {
                     return;
                 }
-                catch (IOException)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {
                     await Task.Delay(200);
                 }

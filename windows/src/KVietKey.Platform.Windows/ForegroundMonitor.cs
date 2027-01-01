@@ -55,7 +55,7 @@ internal static class ProcessInfo
 /// <summary>Theo dõi cửa sổ foreground và ô đang focus bằng WinEvent hook (không đọc trong callback của hook bàn phím).</summary>
 public sealed class ForegroundMonitor : IForegroundMonitor, IDisposable
 {
-    private readonly UiAutomation _uia;
+    private readonly FocusInspector _focus;
     private readonly bool _selfElevated = ProcessInfo.CurrentProcessIsElevated();
     private readonly WinEventProc _callback;
     private readonly MessageLoopThread _loop;
@@ -64,26 +64,26 @@ public sealed class ForegroundMonitor : IForegroundMonitor, IDisposable
 
     private volatile string? _processName;
     private volatile bool _elevated;
-    private volatile bool _secure;
-    private int _secureVersion;
 
     public event Action? Changed;
 
-    public ForegroundMonitor(UiAutomation uia)
+    public ForegroundMonitor(FocusInspector focus)
     {
-        _uia = uia;
+        _focus = focus;
         _callback = OnWinEvent;
         _loop = new MessageLoopThread("KVietKey.Foreground", Install, Uninstall);
     }
 
     public string? ProcessName => _processName;
-    public bool IsSecureInput => _secure;
+    public bool IsSecureInput => _focus.IsPassword;
+    public bool IsAddressBar => _focus.IsAddressBar;
     public bool IsForegroundElevated => _elevated && !_selfElevated;
 
     public void Start()
     {
         UpdateFromForegroundWindow(raise: false);
         _loop.Start();
+        _focus.Request();
     }
 
     public void Dispose() => _loop.Stop();
@@ -109,7 +109,8 @@ public sealed class ForegroundMonitor : IForegroundMonitor, IDisposable
         try
         {
             if (eventType == EVENT_SYSTEM_FOREGROUND) UpdateFromForegroundWindow(raise: true);
-            RequestSecureCheck();
+            // Nhiều ứng dụng bắn sự kiện focus liên tục: chỉ báo là cần dò lại, việc dò được gộp ở luồng riêng.
+            _focus.Request();
         }
         catch (Exception e)
         {
@@ -128,21 +129,6 @@ public sealed class ForegroundMonitor : IForegroundMonitor, IDisposable
         if (name == _processName && !raise) return;
         _processName = name;
         if (raise) Changed?.Invoke();
-    }
-
-    /// <summary>
-    /// Mỗi lần focus đổi, coi ô mới là nhạy cảm cho tới khi UI Automation trả lời (vài chục ms) để không
-    /// biến đổi nhầm những phím đầu tiên của mật khẩu.
-    /// </summary>
-    private void RequestSecureCheck()
-    {
-        int version = Interlocked.Increment(ref _secureVersion);
-        _secure = true;
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            bool password = _uia.IsFocusedElementPassword();
-            if (version == Volatile.Read(ref _secureVersion)) _secure = password;
-        });
     }
 
     public bool IsFullscreen()

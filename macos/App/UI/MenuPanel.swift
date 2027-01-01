@@ -74,7 +74,11 @@ struct MenuPanelView: View {
     }
 
     private var statusText: String {
-        if controller.secureInput { return tr("Tạm dừng · ô nhập bảo mật", "Paused · secure input") }
+        if controller.permissionLost { return tr("Mất quyền Trợ năng · hãy cấp lại", "Accessibility permission lost") }
+        if controller.secureInput {
+            let holder = controller.secureInputHolder.map { " (\($0))" } ?? ""
+            return tr("Tạm dừng · ô nhập bảo mật", "Paused · secure input") + holder
+        }
         if controller.fullscreenSuspended { return tr("Tạm dừng · toàn màn hình", "Paused · full screen") }
         return controller.vietnamese
             ? tr("Đang bật · ", "On · ") + prefs.settings.method.displayName
@@ -164,7 +168,7 @@ struct MenuPanelView: View {
     }
 
     /// Dòng "Bảng mã    Unicode dựng sẵn ⌄" cùng cỡ chữ với các dòng bên dưới; bấm mở danh sách bảng mã.
-    /// Mục cuối là chuyển mã văn bản đã copy (ít dùng nên gom vào đây).
+    /// Mục cuối là các công cụ cho văn bản đã copy (ít dùng nên gom vào đây).
     private var charsetRow: some View {
         CharsetPickerRow(title: tr("Bảng mã", "Charset"), value: prefs.settings.charset.displayName) { anchor in
             let target = MenuTarget()
@@ -175,13 +179,14 @@ struct MenuPanelView: View {
                 menu.addItem(item)
             }
             menu.addItem(.separator())
-            let convert = NSMenuItem(title: tr("Chuyển mã văn bản đã copy", "Convert copied text"), action: nil, keyEquivalent: "")
+            let tools = NSMenuItem(title: tr("Văn bản đã copy", "Copied text"), action: nil, keyEquivalent: "")
             let sub = NSMenu()
-            for c in ClipboardConverter.conversions {
-                sub.addItem(target.item(c.title) { if !ClipboardConverter.convert(c) { NSSound.beep() }; close() })
+            ClipboardTools.addItems(to: sub, target: target) { ok in
+                if !ok { NSSound.beep() }
+                close()
             }
-            convert.submenu = sub
-            menu.addItem(convert)
+            tools.submenu = sub
+            menu.addItem(tools)
             withExtendedLifetime(target) { menu.popUp(positioning: nil, at: anchor, in: nil) }
         }
     }
@@ -238,7 +243,7 @@ private struct MenuActionRow: View {
 }
 
 /// Gắn closure vào NSMenuItem.
-private final class MenuTarget: NSObject {
+final class MenuTarget: NSObject {
     private var actions: [() -> Void] = []
 
     func item(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem {

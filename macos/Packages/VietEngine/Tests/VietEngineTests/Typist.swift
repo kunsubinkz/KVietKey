@@ -22,6 +22,12 @@ final class Typist {
         if r.passthrough { screen.append(original) }
     }
 
+    func toggleLastWord() {
+        guard let r = engine.toggleLastWord() else { return }
+        XCTAssertFalse(r.passthrough)
+        apply(r, original: " ")
+    }
+
     func type(_ text: String) {
         typed += text
         for ch in text {

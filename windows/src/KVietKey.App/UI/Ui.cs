@@ -26,7 +26,7 @@ internal sealed class Binder
 
     public void Refresh()
     {
-        foreach (var r in _refreshers) Run(r);
+        foreach (var r in _refreshers.ToArray()) Run(r);
     }
 
     private void Run(Action a)

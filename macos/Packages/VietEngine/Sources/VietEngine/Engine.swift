@@ -28,6 +28,10 @@ private enum CapState { case none, afterPunct, armed }
 public final class Engine {
     public var config: EngineConfig
     public var macros = MacroTable()
+    /// Ứng dụng biết xử lý `EngineResult.template`; tắt thì nội dung gõ tắt luôn được gõ ra nguyên văn.
+    public var expandsTemplates = false
+    /// Từ (viết thường) người dùng muốn luôn giữ đúng như phím đã gõ, kể cả khi trùng từ tiếng Việt.
+    public var keepWords: Set<String> = []
 
     private var chars: [VChar] = []
     private var tone: Tone = .none
@@ -37,6 +41,35 @@ public final class Engine {
     /// Văn bản (đã mã hóa theo bảng mã đích) của từ hiện tại đang có trên màn hình.
     private var onScreen = ""
     private var capState: CapState = .none
+    private var form: WordForm = .automatic
+    /// Từ vừa gõ xong và các ký tự ngắt gõ sau nó, để xóa dấu cách là gõ tiếp được.
+    private var previous: (word: Word, breaks: String)?
+
+    /// Cách hiện từ đang gõ.
+    private enum WordForm {
+        /// Ghép dấu bình thường, khi ngắt từ có thể tự khôi phục.
+        case automatic
+        /// Người dùng đã chọn bản có dấu: không tự khôi phục nữa.
+        case vietnamese
+        /// Đã tự khôi phục phím gốc: gõ thêm chữ cái vẫn giữ nguyên.
+        case restored
+        /// Người dùng đã chọn phím gốc.
+        case typedKeys
+
+        var isLiteral: Bool { self == .restored || self == .typedKeys }
+    }
+
+    private struct Word {
+        var chars: [VChar], tone: Tone, raw: [Character], undone: Set<Character>, rawReliable: Bool, onScreen: String, form: WordForm
+    }
+
+    private var word: Word {
+        get { Word(chars: chars, tone: tone, raw: raw, undone: undone, rawReliable: rawReliable, onScreen: onScreen, form: form) }
+        set {
+            (chars, tone, raw, undone) = (newValue.chars, newValue.tone, newValue.raw, newValue.undone)
+            (rawReliable, onScreen, form) = (newValue.rawReliable, newValue.onScreen, newValue.form)
+        }
+    }
 
     public init(config: EngineConfig = EngineConfig()) {
         self.config = config
@@ -50,12 +83,8 @@ public final class Engine {
 
     /// Xóa bộ đệm: dùng khi click chuột, đổi ứng dụng, phím mũi tên, ⌘/⌃ + phím…
     public func reset() {
-        chars.removeAll()
-        tone = .none
-        raw.removeAll()
-        undone.removeAll()
-        rawReliable = true
-        onScreen = ""
+        resetWord()
+        previous = nil
         capState = .none
     }
 
@@ -66,6 +95,7 @@ public final class Engine {
         undone.removeAll()
         rawReliable = true
         onScreen = ""
+        form = .automatic
     }
 
     // MARK: Xử lý phím
@@ -74,6 +104,14 @@ public final class Engine {
     public func process(_ input: Character) -> EngineResult {
         var key = input
         let isASCIILetter = input.isASCII && input.isLetter
+
+        if form.isLiteral {
+            guard isASCIILetter else { return processBreak(input) }
+            appendLiteral(input)
+            raw.append(input)
+            onScreen += config.charset.encode(String(input))
+            return .pass
+        }
 
         if isASCIILetter, chars.isEmpty, capState == .armed {
             key = Character(input.uppercased())
@@ -94,6 +132,7 @@ public final class Engine {
 
         guard isASCIILetter else { return processBreak(input) }
         appendLiteral(key)
+        completeHorn()
         raw.append(key)
         return refresh(typed: input)
     }
@@ -102,12 +141,26 @@ public final class Engine {
     /// trước khi chuyển tiếp phím gốc.
     public func processBreak(_ input: Character) -> EngineResult {
         var result = EngineResult.pass
+        // Chỉ nhớ từ khi ký tự ngắt nằm cùng dòng và xóa được bằng đúng một Backspace.
+        let resumable = input.unicodeScalars.count == 1 && (" "..."~").contains(input)
         if !chars.isEmpty {
-            if config.macroEnabled, let expansion = macroExpansion() {
-                result = replace(with: expansion)
-            } else if config.autoRestore, rawReliable, undone.isEmpty, shouldRestore() {
-                result = replace(with: String(raw))
+            var expanded = false
+            if form == .automatic {
+                if config.macroEnabled, let expansion = macroExpansion() {
+                    result = expandsTemplates && MacroTemplate.isTemplate(expansion)
+                        ? EngineResult(backspaces: onScreen.count, text: "", passthrough: true, template: expansion)
+                        : replace(with: expansion)
+                    expanded = true
+                } else if rawReliable, isKeptWord || (config.autoRestore && shouldRestore()) {
+                    result = replace(with: String(raw))
+                    showTypedKeys(as: .restored)
+                }
             }
+            previous = resumable && !expanded ? (word, String(input)) : nil
+        } else if resumable {
+            previous?.breaks.append(input)
+        } else {
+            previous = nil
         }
         resetWord()
         updateCapState(afterBreak: input)
@@ -116,18 +169,139 @@ public final class Engine {
 
     /// Người dùng nhấn Backspace (phím vẫn được chuyển tiếp tới ứng dụng).
     public func backspace() {
-        guard !chars.isEmpty else { return }
+        guard !chars.isEmpty else {
+            backspaceOverBreak()
+            return
+        }
         if !config.charset.singleBackspacePerLetter {
+            resetWord()
+            previous = nil
+            return
+        }
+        if form.isLiteral {
+            backspaceInTypedKeys()
+            return
+        }
+        // Sau một lần Backspace màn hình có thể khác bản dựng lại (thương ⌫⌫ còn "thươ", dựng lại là "thuơ"):
+        // chỉ chuẩn hóa `ươ` → `uơ` khi màn hình đang thật sự hiện như vậy.
+        if onScreen == config.charset.encode(renderUnicode()) { chars = displayChars() }
+        chars.removeLast()
+        if chars.isEmpty {
             resetWord()
             return
         }
-        chars = displayChars()
-        chars.removeLast()
+        onScreen.removeLast()
         if !chars.contains(where: { $0.isVowel }) { tone = .none }
-        raw = chars.map { $0.base }
-        rawReliable = false
-        onScreen = config.charset.encode(renderUnicode())
-        if chars.isEmpty { resetWord() }
+        if rawReliable, let typed = typedKeysForCurrentWord() {
+            // Xóa luôn chữ đã gõ lặp để hủy dấu thì việc hủy cũng hết hiệu lực.
+            (raw, undone) = typed
+        } else {
+            raw = chars.map { $0.upper ? Character($0.base.uppercased()) : $0.base }
+            // Phần còn lại không có dấu nào thì chính nó là chuỗi phím; nếu có dấu thì không biết chắc đã gõ thế nào.
+            rawReliable = tone == .none && chars.allSatisfy { $0.mark == .none }
+        }
+    }
+
+    /// Xóa ký tự ngắt ngay sau từ vừa gõ: hết ký tự ngắt thì quay lại gõ tiếp từ đó (`tieng ⌫s` → `tiếng`).
+    private func backspaceOverBreak() {
+        guard var p = previous else { return }
+        p.breaks.removeLast()
+        capState = .none
+        if p.breaks.isEmpty {
+            previous = nil
+            word = p.word
+        } else {
+            previous = p
+            p.breaks.forEach(updateCapState(afterBreak:))
+        }
+    }
+
+    private func backspaceInTypedKeys() {
+        chars.removeLast()
+        raw.removeLast()
+        onScreen.removeLast()
+        if raw.isEmpty {
+            resetWord()
+            return
+        }
+        // Từ tự khôi phục vì gõ nhầm (`hocx ⌫⌫j`): khi phần còn lại không khác phím gốc thì ghép dấu lại như thường.
+        guard form == .restored else { return }
+        let replay = replaying(raw)
+        if replay.renderUnicode() == String(raw) { adopt(replay, form: .automatic) }
+    }
+
+    private func replaying(_ keys: [Character]) -> Engine {
+        let replay = Engine(config: config)
+        for k in keys { _ = replay.process(k) }
+        return replay
+    }
+
+    private func adopt(_ other: Engine, form newForm: WordForm) {
+        (chars, tone, undone, form) = (other.chars, other.tone, other.undone, newForm)
+    }
+
+    /// Chuyển từ hiện tại sang hiện đúng các phím đã gõ.
+    private func showTypedKeys(as newForm: WordForm) {
+        chars = raw.map { VChar(base: Character($0.lowercased()), upper: $0.isUppercase) }
+        tone = .none
+        undone.removeAll()
+        onScreen = config.charset.encode(String(raw))
+        form = newForm
+    }
+
+    // MARK: Đổi từ vừa gõ
+
+    /// Đổi từ đang gõ (hoặc từ vừa gõ xong) giữa bản có dấu và đúng các phím đã gõ: `dât` ⇄ `data`.
+    /// nil nếu không có từ nào để đổi hoặc hai bản giống nhau.
+    public func toggleLastWord() -> EngineResult? {
+        let finished = chars.isEmpty ? previous : nil
+        if let finished { word = finished.word }
+        guard !chars.isEmpty else { return nil }
+        let before = onScreen
+        if form.isLiteral {
+            let replay = replaying(raw)
+            if replay.renderUnicode() != String(raw) {
+                adopt(replay, form: .vietnamese)
+                onScreen = config.charset.encode(renderUnicode())
+            }
+        } else if rawReliable, String(raw) != renderUnicode() {
+            showTypedKeys(as: .typedKeys)
+        }
+        let after = onScreen, tail = finished?.breaks ?? ""
+        if finished != nil {
+            previous = (word, tail)
+            resetWord()
+        }
+        guard after != before else { return nil }
+        let change = diff(from: before + tail, to: after + tail)
+        return EngineResult(backspaces: change.backspaces, text: change.text, passthrough: false)
+    }
+
+    /// Chuỗi phím gốc của phần từ còn lại sau khi xóa chữ cuối: bỏ bớt một hoặc hai phím đã gõ (chữ cái và phím dấu của nó)
+    /// sao cho gõ lại ra đúng từ hiện tại. nil nếu không tìm được.
+    private func typedKeysForCurrentWord() -> (raw: [Character], undone: Set<Character>)? {
+        let target = renderUnicode()
+        let replay = Engine(config: config)
+        func matches(_ keys: [Character]) -> Bool {
+            replay.reset()
+            for k in keys { _ = replay.process(k) }
+            return replay.tone == tone && replay.renderUnicode() == target
+        }
+        for i in raw.indices.reversed() {
+            var keys = raw
+            keys.remove(at: i)
+            if matches(keys) { return (keys, replay.undone) }
+        }
+        guard raw.count <= 12 else { return nil }
+        for j in raw.indices.reversed() {
+            for i in raw.indices.prefix(j).reversed() {
+                var keys = raw
+                keys.remove(at: j)
+                keys.remove(at: i)
+                if matches(keys) { return (keys, replay.undone) }
+            }
+        }
+        return nil
     }
 
     // MARK: Áp dụng hành động
@@ -152,6 +326,15 @@ public final class Engine {
     private func appendLiteral(_ key: Character) {
         let s = String(key)
         chars.append(VChar(base: Character(s.lowercased()), upper: key.isUppercase))
+    }
+
+    /// Tiếng Việt không có vần `ưo`: gõ `o` sau `ư` là muốn `ươ` (dduwocj → được, nguwoif → người).
+    /// Không áp dụng cho `ư` sinh từ phím `w` đứng một mình, vì đó thường là từ tiếng Anh (two, word).
+    private func completeHorn() {
+        let n = chars.count
+        guard n >= 2, chars[n - 1].base == "o", chars[n - 2].base == "u", chars[n - 2].mark == .horn, !chars[n - 2].fromW, spellGate() else { return }
+        chars[n - 1].mark = .horn
+        chars[n - 1].autoHorn = true
     }
 
     private func spellGate() -> Bool {
@@ -260,6 +443,10 @@ public final class Engine {
 
         if kind != .breve, let i = uoPairIndex() {
             let u = chars[i], o = chars[i + 1]
+            if o.autoHorn {
+                chars[i + 1].autoHorn = false
+                return true
+            }
             if u.mark == .horn, o.mark == .horn {
                 chars[i].mark = .none
                 chars[i + 1].mark = .none
@@ -403,8 +590,22 @@ public final class Engine {
         return macros.expand(String(raw), keepCase: config.macroKeepCase)
     }
 
+    private var isKeptWord: Bool {
+        guard !keepWords.isEmpty else { return false }
+        let typed = String(raw)
+        return keepWords.contains(typed.lowercased()) && typed != renderUnicode()
+    }
+
+    /// Nạp sẵn từ điển (vài ms) để phím ngắt từ đầu tiên không phải chờ.
+    public static func preload() { _ = (EnglishWords.plain.count, EnglishWords.doubled.count) }
+
     private func shouldRestore() -> Bool {
-        if String(raw) == renderUnicode() { return false }
+        let typed = String(raw)
+        if typed == renderUnicode() { return false }
+        let lower = typed.lowercased()
+        if EnglishWords.plain.contains(lower) { return true }
+        // Đã hủy dấu (tesst → test) là cố ý, trừ khi chuỗi phím đúng là một từ tiếng Anh có chữ lặp (issue, error).
+        if !undone.isEmpty { return EnglishWords.containsDoubled(lower) }
         return !SpellChecker.isValid(displayChars(), tone: tone, allowForeign: config.allowZFWJ)
     }
 

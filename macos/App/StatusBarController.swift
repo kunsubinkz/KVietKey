@@ -26,10 +26,12 @@ final class StatusBarController: NSObject {
     func refresh() {
         statusItem.isVisible = controller.prefs.settings.showMenuBarIcon
         let vi = controller.vietnamese
-        statusItem.button?.image = Self.icon(letter: vi ? "V" : "E", active: vi, slashed: controller.secureInput)
+        statusItem.button?.image = Self.icon(letter: vi ? "V" : "E", active: vi, slashed: controller.secureInput || controller.permissionLost)
         let method = controller.prefs.settings.method.displayName
         var tip = vi ? tr("Đang gõ tiếng Việt", "Vietnamese on") + " (\(method))" : tr("Đang gõ tiếng Anh", "English")
-        if controller.secureInput { tip += " — " + tr("tạm dừng (ô nhập bảo mật)", "paused (secure input)") }
+        let holder = controller.secureInputHolder.map { tr(", có thể do \($0)", ", possibly \($0)") } ?? ""
+        if controller.permissionLost { tip += " — " + tr("mất quyền Trợ năng", "Accessibility permission lost") }
+        if controller.secureInput { tip += " — " + tr("tạm dừng (ô nhập bảo mật", "paused (secure input") + holder + ")" }
         if controller.fullscreenSuspended { tip += " — " + tr("tạm dừng (toàn màn hình)", "paused (full screen)") }
         statusItem.button?.toolTip = tip
     }

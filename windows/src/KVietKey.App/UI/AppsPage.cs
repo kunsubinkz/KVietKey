@@ -94,12 +94,16 @@ internal static class AppsPage
         return Pages.Scaffold(Loc.Tr("Ứng dụng", "Apps"),
             Loc.Tr("Mỗi ứng dụng một chế độ riêng, tự áp dụng khi bạn chuyển cửa sổ.",
                 "A separate mode per app, applied automatically when you switch windows."), null,
-            top, options, table);
+            top, options,
+            Option(Loc.Tr("Ứng dụng mới theo chế độ Việt/Anh đang dùng (tắt: luôn bắt đầu bằng tiếng Việt)",
+                "New apps follow the current Vietnamese/English mode (off: always start in Vietnamese)"),
+                () => s.Prefs.Current.NewAppsFollowCurrent, v => s.Prefs.Update(x => x.NewAppsFollowCurrent = v)),
+            table);
     }
 
     private static Control BuildTable(StackPanel rows)
     {
-        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,190,150,28"), Height = 38 };
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,216,136,32,28"), Height = 38 };
         void Add(string text, int col)
         {
             var l = Ui.Label(text, 12, FontWeight.SemiBold, KV.Muted);
@@ -131,8 +135,8 @@ internal static class AppsPage
             s.Prefs.Update(x => x.AppRules[exe] = change(x.AppRules.TryGetValue(exe, out var r) ? r : rule));
 
         var local = new Binder();
-        AppMode Mode() => (s.Prefs.Current.AppRules.TryGetValue(exe, out var r) ? r : rule).Mode is var m && m == AppMode.Auto ? AppMode.Vietnamese : m;
-        var mode = Ui.Segmented(local, [(AppMode.Vietnamese, Loc.Tr("Việt", "VI")), (AppMode.English, Loc.Tr("Anh", "EN")), (AppMode.Off, Loc.Tr("Tắt", "Off"))],
+        AppMode Mode() => (s.Prefs.Current.AppRules.TryGetValue(exe, out var r) ? r : rule).Mode;
+        var mode = Ui.Segmented(local, [(AppMode.Auto, Loc.Tr("Nhớ", "Last")), (AppMode.Vietnamese, Loc.Tr("Việt", "VI")), (AppMode.English, Loc.Tr("Anh", "EN")), (AppMode.Off, Loc.Tr("Tắt", "Off"))],
             Mode, v => Update(r => r with { Mode = v }), height: 28, fontSize: 12, radius: 10);
         mode.Margin = new Thickness(0, 0, 12, 0);
         mode.VerticalAlignment = VerticalAlignment.Center;
@@ -144,17 +148,34 @@ internal static class AppsPage
             v => Update(r => r with { Charset = v.Length == 0 ? null : Enum.Parse<Charset>(v) }), height: 32);
         charset.VerticalAlignment = VerticalAlignment.Center;
 
+        var sending = Ui.IconButton(Icons.Sliders, Loc.Tr("Cách gửi phím", "Key sending"), () => { });
+        sending.VerticalAlignment = VerticalAlignment.Center;
+        var sendingMenu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        foreach (var (value, text) in new (SendingMode?, string)[]
+        {
+            (null, Loc.Tr("Tự động", "Automatic")), (SendingMode.Fast, Loc.Tr("Nhanh", "Fast")),
+            (SendingMode.Slow, Loc.Tr("Chậm (khi chữ bị lặp hoặc mất)", "Slow (if letters repeat or vanish)")),
+        })
+        {
+            var item = new MenuItem { Header = (rule.Sending == value ? "✓ " : "    ") + text };
+            item.Click += (_, _) => Update(r => r with { Sending = value });
+            sendingMenu.Items.Add(item);
+        }
+        sending.Flyout = sendingMenu;
+
         var remove = Ui.IconButton(Icons.Trash, Loc.Tr("Xóa khỏi danh sách", "Remove from list"),
             () => s.Prefs.Update(x => x.AppRules.Remove(exe)));
         remove.VerticalAlignment = VerticalAlignment.Center;
 
-        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,190,150,28"), Height = 56 };
+        var g = new Grid { ColumnDefinitions = new ColumnDefinitions("*,216,136,32,28"), Height = 56 };
         g.Children.Add(left);
         Grid.SetColumn(mode, 1);
         g.Children.Add(mode);
         Grid.SetColumn(charset, 2);
         g.Children.Add(charset);
-        Grid.SetColumn(remove, 3);
+        Grid.SetColumn(sending, 3);
+        g.Children.Add(sending);
+        Grid.SetColumn(remove, 4);
         g.Children.Add(remove);
         return g;
     }

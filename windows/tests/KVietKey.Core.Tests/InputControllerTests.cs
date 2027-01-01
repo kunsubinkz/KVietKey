@@ -123,6 +123,37 @@ public class InputControllerTests
     }
 
     [Fact]
+    public void ModifierOnlyHotkeyIgnoresLargerCombinationsAndClicks()
+    {
+        const ModifierKeys ctrl = ModifierKeys.Ctrl, both = ModifierKeys.Ctrl | ModifierKeys.Shift, all = both | ModifierKeys.Alt;
+        using var rig = new Rig();
+        void Steps(params ModifierKeys[] steps)
+        {
+            foreach (var s in steps)
+            {
+                rig.Controller.OnModifiersChanged(s);
+                Assert.True(rig.Controller.Vietnamese, $"chuyển nhầm ở bước {s}");
+            }
+        }
+
+        Steps(ctrl, both, all, both, ctrl, ModifierKeys.None);
+        Steps(ModifierKeys.Alt, ModifierKeys.Alt | ModifierKeys.Shift, all, both, ctrl, ModifierKeys.None);
+
+        Steps(ctrl, both);
+        rig.Controller.OnMouseDown();
+        Steps(ctrl, ModifierKeys.None);
+
+        Steps(ctrl, both);
+        rig.Keyboard.Press('T', both, new Rune('T'));
+        Steps(ctrl, both, ctrl, ModifierKeys.None);
+
+        // Sau khi nhả hết, phím tắt hoạt động lại bình thường.
+        rig.Controller.OnModifiersChanged(both);
+        rig.Controller.OnModifiersChanged(ctrl);
+        Assert.False(rig.Controller.Vietnamese);
+    }
+
+    [Fact]
     public void KeyHotkeyIsSwallowedAndToggles()
     {
         using var rig = new Rig(s => s.Hotkey = Hotkey.CtrlSpace);
@@ -244,15 +275,16 @@ public class InputControllerTests
     [Theory]
     [InlineData("chrome.exe", true, 0)]
     [InlineData("msedge.exe", true, 0)]
-    [InlineData("Code.exe", false, 1500)]
-    [InlineData("slack.exe", false, 1500)]
+    [InlineData("Code.exe", false, 900)]
+    [InlineData("zalo.exe", false, 900)]
     [InlineData("notepad.exe", false, 0)]
     public void SendOptionsFollowTheApplication(string app, bool autocompleteFix, int delay)
     {
-        using var rig = new Rig();
+        using var rig = new Rig(s => s.ElectronDelayMicros = 900);
+        rig.Foreground.IsAddressBar = true;
         rig.Foreground.SetForeground(app);
         rig.Type("as");
-        Assert.Equal(autocompleteFix, rig.Screen.LastOptions!.ClearAutocompleteSelection);
+        Assert.Equal(autocompleteFix, rig.Screen.LastOptions!.DismissSuggestion);
         Assert.Equal(delay, rig.Screen.LastOptions.DelayMicros);
     }
 
@@ -260,9 +292,10 @@ public class InputControllerTests
     public void AutocompleteFixCanBeDisabled()
     {
         using var rig = new Rig(s => s.BrowserAutocompleteFix = false);
+        rig.Foreground.IsAddressBar = true;
         rig.Foreground.SetForeground("chrome.exe");
         rig.Type("as");
-        Assert.False(rig.Screen.LastOptions!.ClearAutocompleteSelection);
+        Assert.False(rig.Screen.LastOptions!.DismissSuggestion);
     }
 
     // Bảng mã & gõ tắt

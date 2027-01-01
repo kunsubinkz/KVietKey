@@ -16,6 +16,8 @@ internal sealed class AppHost : IDisposable
     private MenuPanelWindow? _panel;
     private TrayController? _tray;
     private DispatcherTimer? _fullscreenTimer;
+    private DispatcherTimer? _statsTimer;
+    private ToggleHud? _hud;
 
     public AppHost(AppServices services, IClassicDesktopStyleApplicationLifetime? lifetime)
     {
@@ -28,6 +30,11 @@ internal sealed class AppHost : IDisposable
         _s.OpenSettings = ShowSettings;
         _s.Quit = Quit;
         _tray = new TrayController(_s, ShowPanel);
+
+        _s.Controller.HotkeyToggled += vietnamese => Ui.OnUi(() => ShowHud(vietnamese));
+        // Clipboard của Avalonia gắn với một cửa sổ; cửa sổ này không bao giờ hiện ra.
+        _hud = new ToggleHud();
+        _s.Controller.ReadClipboard = () => ClipboardTools.ReadForMacro(() => _hud?.Clipboard);
 
         bool inputOk = _s.StartInput();
 
@@ -49,9 +56,14 @@ internal sealed class AppHost : IDisposable
         _fullscreenTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _fullscreenTimer.Tick += (_, _) =>
         {
-            if (_s.Prefs.Current.DisableInFullscreen) _s.Controller.RefreshFullscreen();
+            // Câu hỏi này có thể phải chờ Windows: không làm trên luồng giao diện.
+            if (_s.Prefs.Current.DisableInFullscreen) ThreadPool.QueueUserWorkItem(_ => _s.Controller.RefreshFullscreen());
         };
         _fullscreenTimer.Start();
+
+        _statsTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        _statsTimer.Tick += (_, _) => ThreadPool.QueueUserWorkItem(_ => _s.Controller.Stats.Save());
+        _statsTimer.Start();
 
         single?.Listen(command => Dispatcher.UIThread.Post(() =>
         {
@@ -61,8 +73,22 @@ internal sealed class AppHost : IDisposable
 
     public void ShowPanel()
     {
-        _panel ??= new MenuPanelWindow(_s);
+        if (_panel is null)
+        {
+            _panel = new MenuPanelWindow(_s);
+            // Alt+F4 đóng hẳn cửa sổ; gọi Show() lên cửa sổ đã đóng sẽ ném lỗi nên lần sau phải tạo mới.
+            _panel.Closed += (_, _) => _panel = null;
+        }
         _panel.Toggle();
+    }
+
+    /// <summary>Đóng hẳn panel, như khi người dùng bấm Alt+F4.</summary>
+    internal void ClosePanel() => _panel?.Close();
+
+    private void ShowHud(bool vietnamese)
+    {
+        if (_hud is null || !_s.Prefs.Current.ShowToggleHUD) return;
+        _hud.ShowFor(vietnamese, _s.CaretPosition() ?? _s.CursorPosition());
     }
 
     public void ShowSettings(SettingsTab tab)
@@ -107,6 +133,9 @@ internal sealed class AppHost : IDisposable
     public void Dispose()
     {
         _fullscreenTimer?.Stop();
+        _statsTimer?.Stop();
+        _hud?.Close();
+        _hud = null;
         _tray?.Dispose();
         _tray = null;
         _s.StopInput();

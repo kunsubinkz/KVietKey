@@ -33,7 +33,7 @@ internal static class MarkExtensions
 }
 
 /// <summary>Một ký tự trong bộ đệm từ hiện tại. <c>Base</c> luôn là chữ thường.</summary>
-internal readonly record struct VChar(char Base, Mark Mark = Mark.None, bool Upper = false, bool FromW = false)
+internal readonly record struct VChar(char Base, Mark Mark = Mark.None, bool Upper = false, bool FromW = false, bool AutoHorn = false)
 {
     public bool IsVowel => Base is 'a' or 'e' or 'i' or 'o' or 'u' or 'y';
 
@@ -77,8 +77,11 @@ internal readonly record struct VChar(char Base, Mark Mark = Mark.None, bool Upp
 /// <summary>Kết quả xử lý một phím.</summary>
 public readonly record struct EngineResult(int Backspaces, string Text, bool Passthrough)
 {
+    /// <summary>Nội dung gõ tắt có biến hoặc nhiều dòng, phải xử lý bằng <see cref="MacroTemplate"/> (khi đó <c>Text</c> rỗng).</summary>
+    public string? Template { get; init; }
+
     /// <summary>Phím gốc vẫn phải được chuyển tiếp tới ứng dụng, không có thay thế.</summary>
     public static readonly EngineResult Pass = new(0, "", true);
 
-    public bool IsEmpty => Backspaces == 0 && Text.Length == 0;
+    public bool IsEmpty => Backspaces == 0 && Text.Length == 0 && Template is null;
 }

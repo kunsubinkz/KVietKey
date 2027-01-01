@@ -26,20 +26,32 @@ public struct MacroTable: Codable, Equatable, Sendable {
     }
 
     // MARK: Import / Export (.txt, mỗi dòng `viết_tắt:nội dung`)
+    // Cùng dạng với file của UniKey, EVKey, OpenKey (có thêm một dòng đầu `;… ***version=1 ***`).
+
+    /// Đọc file gõ tắt của KVietKey hoặc bộ gõ khác: UTF-8 (có hoặc không BOM) hay UTF-16.
+    public static func parse(data: Data) -> MacroTable? {
+        let isUTF16 = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+        guard let text = String(data: data, encoding: isUTF16 ? .utf16 : .utf8) else { return nil }
+        return parse(text: text)
+    }
 
     public static func parse(text: String) -> MacroTable {
         var table = MacroTable()
-        for line in text.split(whereSeparator: \.isNewline) {
+        for line in text.replacingOccurrences(of: "\u{FEFF}", with: "").split(whereSeparator: \.isNewline) {
+            if line.hasPrefix(";"), line.contains("***") { continue }
             guard let idx = line.firstIndex(of: ":") else { continue }
             let key = line[..<idx].trimmingCharacters(in: .whitespaces)
             let value = line[line.index(after: idx)...].trimmingCharacters(in: .whitespaces)
-            if !key.isEmpty, !value.isEmpty { table.entries[key] = value }
+            if !key.isEmpty, !value.isEmpty { table.entries[key] = value.replacingOccurrences(of: MacroTemplate.newlineToken, with: "\n") }
         }
         return table
     }
 
     public func exportText() -> String {
-        entries.keys.sorted().map { "\($0):\(entries[$0]!)" }.joined(separator: "\n") + "\n"
+        entries.keys.sorted().map { key in
+            let value = entries[key]!.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: MacroTemplate.newlineToken)
+            return "\(key):\(value)"
+        }.joined(separator: "\n") + "\n"
     }
 
     public mutating func merge(_ other: MacroTable) {

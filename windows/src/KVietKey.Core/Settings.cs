@@ -16,7 +16,14 @@ public sealed record AppRule
 {
     public AppMode Mode { get; init; } = AppMode.Auto;
     public Charset? Charset { get; init; }
+    /// <summary>null: tự chọn theo loại ứng dụng.</summary>
+    public SendingMode? Sending { get; init; }
+    /// <summary>Độ trễ riêng (µs) khi gửi chậm; null: dùng độ trễ chung.</summary>
+    public int? DelayMicros { get; init; }
 }
+
+/// <summary>Cách gửi chữ tới ứng dụng: liền một lượt, hoặc nghỉ một chút giữa các bước.</summary>
+public enum SendingMode { Fast, Slow }
 
 /// <summary>Phím tắt chuyển Việt ⇄ Anh: chỉ phím bổ trợ (KeyCode == null) hoặc tổ hợp bổ trợ + phím.</summary>
 public sealed record Hotkey
@@ -29,6 +36,9 @@ public sealed record Hotkey
     public static readonly Hotkey CtrlShift = new() { Modifiers = (int)(ModifierKeys.Ctrl | ModifierKeys.Shift) };
     public static readonly Hotkey AltShift = new() { Modifiers = (int)(ModifierKeys.Alt | ModifierKeys.Shift) };
     public static readonly Hotkey CtrlAlt = new() { Modifiers = (int)(ModifierKeys.Ctrl | ModifierKeys.Alt) };
+    public static readonly Hotkey CtrlAltZ = new() { Modifiers = (int)(ModifierKeys.Ctrl | ModifierKeys.Alt), KeyCode = 'Z' };
+    /// <summary>Không đặt phím tắt.</summary>
+    public static readonly Hotkey None = new();
     public static readonly Hotkey CtrlSpace = new() { Modifiers = (int)ModifierKeys.Ctrl, KeyCode = VirtualKeys.Space };
 
     [JsonIgnore]
@@ -37,6 +47,11 @@ public sealed record Hotkey
     /// <summary>Hợp lệ khi chỉ chứa 4 bit bổ trợ của Windows (file cài đặt của macOS dùng bit khác).</summary>
     [JsonIgnore]
     public bool IsValid => (Modifiers & ~(int)All) == 0 && (Modifiers != 0);
+
+    [JsonIgnore]
+    public bool IsNone => Modifiers == 0;
+
+    public bool Matches(in KeyInput key) => KeyCode is { } k && !IsNone && key.VirtualKey == k && key.Modifiers == Mods;
 
     [JsonIgnore]
     public string DisplayString
@@ -74,14 +89,29 @@ public sealed class Settings
 
     public bool IsVietnamese { get; set; } = true;
     public Hotkey Hotkey { get; set; } = Hotkey.CtrlShift;
+    /// <summary>Đổi từ vừa gõ giữa bản có dấu và phím gốc.</summary>
+    public Hotkey RestoreHotkey { get; set; } = Hotkey.CtrlAltZ;
+    /// <summary>Từ (viết thường) luôn giữ đúng như phím đã gõ.</summary>
+    public List<string> KeepWords { get; set; } = [];
+    /// <summary>Báo V/E gần con trỏ khi chuyển bằng phím tắt.</summary>
+    public bool ShowToggleHUD { get; set; } = true;
     public bool LaunchAtLogin { get; set; }
     public bool SoundOnToggle { get; set; }
     public bool RememberAppState { get; set; } = true;
+    /// <summary>Ứng dụng chưa từng chuyển V/E dùng chế độ gần nhất thay vì luôn bật tiếng Việt.</summary>
+    public bool NewAppsFollowCurrent { get; set; }
     public Dictionary<string, AppRule> AppRules { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, bool> LastAppState { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool DisableInFullscreen { get; set; }
     public bool BrowserAutocompleteFix { get; set; } = true;
-    public int ElectronDelayMicros { get; set; } = 1500;
+    /// <summary>
+    /// Độ trễ (µs) giữa các bước gửi cho ứng dụng Electron. Mặc định 0: trên Windows cả nhóm phím được gửi trong một lần SendInput
+    /// nên không cần nghỉ, còn nghỉ thì chặn bàn phím của cả máy.
+    /// </summary>
+    public int ElectronDelayMicros { get; set; }
+    /// <summary>Phiên bản định dạng; file cũ không có khóa này.</summary>
+    public int SettingsVersion { get; set; } = CurrentVersion;
+    private const int CurrentVersion = 2;
     public AppLanguage Language { get; set; } = AppLanguage.Auto;
     public bool DebugLog { get; set; }
     public bool OnboardingDone { get; set; }
@@ -129,6 +159,7 @@ public sealed class Settings
             var props = typeof(Settings).GetProperties()
                 .Where(p => p.CanWrite && p.GetIndexParameters().Length == 0)
                 .ToDictionary(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name), StringComparer.OrdinalIgnoreCase);
+            bool isOld = !doc.RootElement.TryGetProperty("settingsVersion", out _);
             foreach (var entry in doc.RootElement.EnumerateObject())
             {
                 if (!props.TryGetValue(entry.Name, out var prop)) continue;
@@ -136,7 +167,7 @@ public sealed class Settings
                 {
                     var value = entry.Value.Deserialize(prop.PropertyType, JsonOptions);
                     if (value is null) continue;
-                    if (value is Hotkey { IsValid: false }) continue;
+                    if (value is Hotkey { IsValid: false } h && !(h.IsNone && prop.Name == nameof(RestoreHotkey))) continue;
                     if (value is Dictionary<string, AppRule> rules) value = new Dictionary<string, AppRule>(rules.Where(r => r.Value is not null), StringComparer.OrdinalIgnoreCase);
                     else if (value is Dictionary<string, bool> states) value = new Dictionary<string, bool>(states, StringComparer.OrdinalIgnoreCase);
                     else if (value is Enum e && !Enum.IsDefined(e.GetType(), e)) continue;
@@ -147,6 +178,9 @@ public sealed class Settings
                     // Giữ giá trị mặc định cho khóa này.
                 }
             }
+            // 1500 là mặc định của bản 1.0.0, lưu sẵn trong mọi file cũ: coi như người dùng chưa từng chỉnh.
+            if (isOld && settings.ElectronDelayMicros == 1500) settings.ElectronDelayMicros = 0;
+            settings.SettingsVersion = CurrentVersion;
         }
         catch (JsonException)
         {

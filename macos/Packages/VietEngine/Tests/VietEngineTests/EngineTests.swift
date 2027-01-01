@@ -86,7 +86,9 @@ final class SpellRestoreTests: EngineTestCase {
     func testRestoreWithoutSpellCheckGate() {
         check([("windows ", "windows "), ("text ", "text "), ("user ", "user "), ("see ", "sê ")]) { $0.spellCheck = false }
         // Đã gõ lặp để hoàn tác thì giữ nguyên ý người dùng, không khôi phục.
-        check([("class ", "clas ")]) { $0.spellCheck = false }
+        check([("classs ", "class "), ("tesst ", "test ")]) { $0.spellCheck = false }
+        // Riêng từ tiếng Anh có chữ lặp thì trả lại đủ chữ (trước đây ra "clas").
+        check([("class ", "class ")]) { $0.spellCheck = false }
     }
 
     func testRestoreDisabled() {

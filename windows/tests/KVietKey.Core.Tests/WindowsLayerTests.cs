@@ -22,6 +22,64 @@ public class WindowsLayerTests
     }
 
     [Fact]
+    public void RawMouseLayoutMatchesWin32()
+    {
+        Assert.Equal(nint.Size == 8 ? 16 : 12, Marshal.SizeOf<NativeMethods.RAWINPUTDEVICE>());
+        Assert.Equal(nint.Size == 8 ? 24 : 16, Marshal.SizeOf<NativeMethods.RAWINPUTHEADER>());
+        Assert.Equal(nint.Size == 8 ? 48 : 40, Marshal.SizeOf<NativeMethods.RAWMOUSEINPUT>());
+        Assert.Equal(nint.Size == 8 ? 24 : 16, (int)Marshal.OffsetOf<NativeMethods.RAWMOUSEINPUT>(nameof(NativeMethods.RAWMOUSEINPUT.mouse)));
+        Assert.True(MouseClickMonitor.IsButtonDown(0x0001) && MouseClickMonitor.IsButtonDown(0x0004) && MouseClickMonitor.IsButtonDown(0x0100));
+        Assert.False(MouseClickMonitor.IsButtonDown(0) || MouseClickMonitor.IsButtonDown(0x0002) || MouseClickMonitor.IsButtonDown(0x0400));
+    }
+
+    private static bool Eventually(Func<bool> condition)
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            if (condition()) return true;
+            Thread.Sleep(20);
+        }
+        return false;
+    }
+
+    [Fact]
+    public void FocusEventStormsAreCoalesced()
+    {
+        int probes = 0;
+        using var focus = new FocusInspector(() => { Interlocked.Increment(ref probes); return (true, false); });
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        for (int i = 0; i < 5000; i++) focus.Request();
+        Assert.True(sw.ElapsedMilliseconds < 200, $"{sw.ElapsedMilliseconds} ms");
+        Assert.True(Eventually(() => focus.IsPassword));
+        Thread.Sleep(150);
+        Assert.InRange(probes, 1, 4);
+    }
+
+    [Fact]
+    public void HungApplicationDoesNotKeepVietnamesePaused()
+    {
+        bool hang = false;
+        using var release = new ManualResetEventSlim();
+        using var focus = new FocusInspector(() => { if (hang) release.Wait(10_000); return (true, false); });
+        focus.Request();
+        Assert.True(Eventually(() => focus.IsPassword));
+        hang = true;
+        focus.Request(); // ứng dụng mới không trả lời
+        Assert.True(Eventually(() => !focus.IsPassword));
+        release.Set();
+        Assert.True(Eventually(() => focus.IsPassword));
+    }
+
+    [Fact]
+    public void RecognizesBrowserAddressBars()
+    {
+        Assert.True(FocusInspector.IsAddressBarElement("OmniboxViewViews", () => null));
+        Assert.True(FocusInspector.IsAddressBarElement("", () => "urlbar-input"));
+        Assert.False(FocusInspector.IsAddressBarElement("Chrome_RenderWidgetHostHWND", () => "search"));
+        Assert.False(FocusInspector.IsAddressBarElement(null, () => null));
+    }
+
+    [Fact]
     public void KeyboardInputFieldOffsets()
     {
         Assert.Equal(0, (int)Marshal.OffsetOf<NativeMethods.KEYBDINPUT>(nameof(NativeMethods.KEYBDINPUT.wVk)));

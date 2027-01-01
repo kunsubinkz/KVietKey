@@ -5,7 +5,6 @@ namespace KVietKey.Platform.Windows;
 internal static partial class NativeMethods
 {
     public const int WH_KEYBOARD_LL = 13;
-    public const int WH_MOUSE_LL = 14;
     public const int HC_ACTION = 0;
 
     public const uint WM_QUIT = 0x0012;
@@ -14,10 +13,15 @@ internal static partial class NativeMethods
     public const uint WM_KEYUP = 0x0101;
     public const uint WM_SYSKEYDOWN = 0x0104;
     public const uint WM_SYSKEYUP = 0x0105;
-    public const uint WM_LBUTTONDOWN = 0x0201;
-    public const uint WM_RBUTTONDOWN = 0x0204;
-    public const uint WM_MBUTTONDOWN = 0x0207;
-    public const uint WM_XBUTTONDOWN = 0x020B;
+    public const uint WM_INPUT = 0x00FF;
+
+    public const ushort HID_USAGE_PAGE_GENERIC = 1;
+    public const ushort HID_USAGE_GENERIC_MOUSE = 2;
+    public const uint RIDEV_INPUTSINK = 0x0100;
+    public const uint RIDEV_REMOVE = 0x0001;
+    public const uint RID_INPUT = 0x10000003;
+    public const uint RIM_TYPEMOUSE = 0;
+    public const nint HWND_MESSAGE = -3;
 
     public const uint LLKHF_EXTENDED = 0x01;
     public const uint LLKHF_INJECTED = 0x10;
@@ -141,6 +145,40 @@ internal static partial class NativeMethods
         public uint TokenIsElevated;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTDEVICE
+    {
+        public ushort usUsagePage;
+        public ushort usUsage;
+        public uint dwFlags;
+        public nint hwndTarget;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTHEADER
+    {
+        public uint dwType;
+        public uint dwSize;
+        public nint hDevice;
+        public nuint wParam;
+    }
+
+    /// <summary>Phần đầu của RAWMOUSE đứng ngay sau <see cref="RAWINPUTHEADER"/> trong dữ liệu WM_INPUT.</summary>
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    public struct RAWMOUSE
+    {
+        [FieldOffset(0)] public ushort usFlags;
+        [FieldOffset(4)] public ushort usButtonFlags;
+        [FieldOffset(6)] public ushort usButtonData;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWMOUSEINPUT
+    {
+        public RAWINPUTHEADER header;
+        public RAWMOUSE mouse;
+    }
+
     public delegate nint HookProc(int nCode, nuint wParam, nint lParam);
 
     public delegate void WinEventProc(nint hWinEventHook, uint eventType, nint hwnd, int idObject, int idChild,
@@ -242,6 +280,25 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool UnhookWinEvent(nint hWinEventHook);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static unsafe partial bool RegisterRawInputDevices(RAWINPUTDEVICE* pRawInputDevices, uint uiNumDevices, uint cbSize);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static unsafe partial uint GetRawInputData(nint hRawInput, uint uiCommand, void* pData, ref uint pcbSize, uint cbSizeHeader);
+
+    [LibraryImport("user32.dll", EntryPoint = "CreateWindowExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial nint CreateWindowEx(uint dwExStyle, string lpClassName, string? lpWindowName, uint dwStyle,
+        int x, int y, int nWidth, int nHeight, nint hWndParent, nint hMenu, nint hInstance, nint lpParam);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool DestroyWindow(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool ClientToScreen(nint hWnd, ref POINT lpPoint);
 
     // kernel32
 

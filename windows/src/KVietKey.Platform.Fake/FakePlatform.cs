@@ -41,6 +41,16 @@ public sealed class FakeInputSender : IInputSender
         ApplyPassedKey(key);
     }
 
+    public void Press(int virtualKey, ModifierKeys modifiers, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            Log.Add($"press vk={virtualKey} mods={modifiers}");
+            if (virtualKey == VirtualKeys.Return) _text.Append('\n');
+        }
+        TextChanged?.Invoke();
+    }
+
     /// <summary>Hiệu ứng của một phím đã được cho đi tiếp tới ứng dụng.</summary>
     public void ApplyPassedKey(in KeyInput key)
     {
@@ -63,10 +73,18 @@ public sealed class FakeForegroundMonitor : IForegroundMonitor
 {
     public string? ProcessName { get; private set; } = "notepad.exe";
     public bool IsSecureInput { get; set; }
+    public bool IsAddressBar { get; set; }
     public bool IsForegroundElevated { get; set; }
     public bool Fullscreen { get; set; }
 
-    public bool IsFullscreen() => Fullscreen;
+    /// <summary>Chạy bên trong <see cref="IsFullscreen"/>, để giả lập Windows trả lời chậm.</summary>
+    public Action? OnFullscreenQuery { get; set; }
+
+    public bool IsFullscreen()
+    {
+        OnFullscreenQuery?.Invoke();
+        return Fullscreen;
+    }
 
     public event Action? Changed;
 

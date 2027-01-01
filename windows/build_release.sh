@@ -18,6 +18,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 ROOT="$(pwd)"
 
+# makensis đọc file theo locale; shell không đặt locale (CI, tác vụ nền) sẽ báo "Bad text encoding".
+[[ "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" == *UTF-8* ]] || export LC_ALL=en_US.UTF-8
+
 ARCHS=(x64 arm64)
 RUN_TESTS=1
 VERSION="${VERSION:-}"
@@ -84,7 +87,7 @@ for arch in "${ARCHS[@]}"; do
     pkg="$STAGE/package-$arch"
     echo "==> Publish $rid"
     dotnet publish "$APP_PROJECT" -c Release -r "$rid" --self-contained \
-        -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:EnableCompressionInSingleFile=true \
+        -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:EnableCompressionInSingleFile=false \
         -p:DebugType=None -p:DebugSymbols=false -p:Version="$VERSION" --nologo -v q -o "$pub"
 
     mkdir -p "$pkg/licenses"

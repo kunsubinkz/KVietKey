@@ -6,25 +6,25 @@ using static KVietKey.Platform.Windows.NativeMethods;
 namespace KVietKey.Platform.Windows;
 
 /// <summary>
-/// Hook bàn phím và chuột mức thấp (WH_KEYBOARD_LL / WH_MOUSE_LL) chạy trên luồng riêng.
+/// Hook bàn phím mức thấp (WH_KEYBOARD_LL) chạy trên luồng riêng ưu tiên cao nhất.
 /// Callback phải trả về thật nhanh: không gọi UI Automation hay I/O trong đó, nếu không Windows sẽ gỡ hook.
+/// Click chuột do <see cref="MouseClickMonitor"/> theo dõi: nếu dùng hook chuột ở luồng này, mỗi lần bận xử lý phím
+/// thì con trỏ chuột của cả máy cũng đứng lại.
 /// </summary>
 public sealed class KeyboardHook : IDisposable
 {
     private const nuint WatchdogTimerId = 1;
-    private const uint WatchdogIntervalMs = 30_000;
+    private const uint WatchdogIntervalMs = 10_000;
     private const int VK_PACKET = 0xE7;
     private const int VK_PROCESSKEY = 0xE5;
 
     private readonly InputController _controller;
     private readonly MessageLoopThread _loop;
     private readonly HookProc _keyboardProc;
-    private readonly HookProc _mouseProc;
     private readonly ModifierTracker _modifiers = new();
     private readonly HashSet<int> _swallowed = [];
 
     private nint _keyboardHook;
-    private nint _mouseHook;
     private ModifierKeys _lastModifiers;
     private long _lastEventTicks = Environment.TickCount64;
 
@@ -32,8 +32,7 @@ public sealed class KeyboardHook : IDisposable
     {
         _controller = controller;
         _keyboardProc = KeyboardProc;
-        _mouseProc = MouseProc;
-        _loop = new MessageLoopThread("KVietKey.KeyboardHook", Install, Uninstall, OnLoopMessage);
+        _loop = new MessageLoopThread("KVietKey.KeyboardHook", Install, Uninstall, OnLoopMessage, ThreadPriority.Highest);
     }
 
     /// <summary>Cài hook. Trả về false nếu Windows từ chối.</summary>
@@ -56,9 +55,9 @@ public sealed class KeyboardHook : IDisposable
 
     private void Install()
     {
+        Engine.Engine.Preload();
         InstallKeyboardHook();
         if (_keyboardHook == 0) throw new InvalidOperationException($"SetWindowsHookEx thất bại ({Marshal.GetLastWin32Error()})");
-        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, Marshal.GetFunctionPointerForDelegate(_mouseProc), GetModuleHandle(null), 0);
         _modifiers.SyncFromSystem();
         _lastModifiers = _modifiers.Current;
         MessageLoopThread.SetThreadTimer(WatchdogTimerId, WatchdogIntervalMs);
@@ -70,8 +69,7 @@ public sealed class KeyboardHook : IDisposable
     private void Uninstall()
     {
         if (_keyboardHook != 0) UnhookWindowsHookEx(_keyboardHook);
-        if (_mouseHook != 0) UnhookWindowsHookEx(_mouseHook);
-        _keyboardHook = _mouseHook = 0;
+        _keyboardHook = 0;
     }
 
     /// <summary>
@@ -82,10 +80,14 @@ public sealed class KeyboardHook : IDisposable
     {
         if (msg.message != WM_TIMER || msg.wParam != WatchdogTimerId) return;
         if (Environment.TickCount64 - _lastEventTicks < 2000) return;
-        if (_keyboardHook != 0) UnhookWindowsHookEx(_keyboardHook);
+        // Gỡ thất bại: Windows đã gỡ hook từ trước và đã có phím lọt qua. Windows không hứa luôn báo điều này,
+        // nên số đếm chỉ là mức tối thiểu; việc cài lại thì luôn được làm.
+        bool lost = _keyboardHook == 0 || !UnhookWindowsHookEx(_keyboardHook);
         InstallKeyboardHook();
         _modifiers.SyncFromSystem();
+        _lastModifiers = _modifiers.Current;
         _swallowed.Clear();
+        if (lost) _controller.OnHookRestored();
     }
 
     private unsafe nint KeyboardProc(int nCode, nuint wParam, nint lParam)
@@ -102,20 +104,6 @@ public sealed class KeyboardHook : IDisposable
             }
         }
         return CallNextHookEx(_keyboardHook, nCode, wParam, lParam);
-    }
-
-    private nint MouseProc(int nCode, nuint wParam, nint lParam)
-    {
-        if (nCode == HC_ACTION)
-        {
-            uint message = (uint)wParam;
-            if (message is WM_LBUTTONDOWN or WM_RBUTTONDOWN or WM_MBUTTONDOWN or WM_XBUTTONDOWN)
-            {
-                try { _controller.OnMouseDown(); }
-                catch (Exception e) { Debug.WriteLine($"[MouseHook] {e}"); }
-            }
-        }
-        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
     /// <summary>Trả về true nếu phải nuốt sự kiện.</summary>
@@ -148,7 +136,8 @@ public sealed class KeyboardHook : IDisposable
         if (VirtualKeys.IsModifier(vk)) return false; // CapsLock, NumLock…
 
         var key = BuildKeyInput(vk, kb);
-        if (_controller.OnKeyDown(in key) == KeyDecision.Swallow)
+        uint waiting = unchecked((uint)Environment.TickCount - kb.time);
+        if (_controller.OnKeyDown(in key, waiting < 10_000 ? waiting : null) == KeyDecision.Swallow)
         {
             _swallowed.Add(vk);
             return true;

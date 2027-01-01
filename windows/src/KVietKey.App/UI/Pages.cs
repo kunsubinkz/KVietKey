@@ -93,7 +93,7 @@ internal static class Pages
     public static Control Basic(AppServices s, Binder b)
     {
         var charset = Ui.Dropdown(b, CharsetOptions(), () => s.Prefs.Current.Charset, v => s.Prefs.Update(x => x.Charset = v));
-        var hotkey = new HotkeyRecorder(s, b);
+        var hotkey = new HotkeyRecorder(s, b, () => s.Prefs.Current.Hotkey, (x, v) => x.Hotkey = v);
 
         var cards = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 16 };
         var charsetCard = Ui.Card(10, Ui.CardTitle(Loc.Tr("Bảng mã", "Charset")), charset,
@@ -111,6 +111,8 @@ internal static class Pages
                 v => { s.Prefs.Update(x => x.LaunchAtLogin = v); s.System.SetLaunchAtLogin(v); }),
             Ui.ToggleRow(b, Loc.Tr("Phát âm thanh khi chuyển chế độ", "Play a sound when switching"),
                 () => s.Prefs.Current.SoundOnToggle, v => s.Prefs.Update(x => x.SoundOnToggle = v)),
+            Ui.ToggleRow(b, Loc.Tr("Báo V / E gần con trỏ khi chuyển bằng phím tắt", "Show V / E near the cursor when switching by shortcut"),
+                () => s.Prefs.Current.ShowToggleHUD, v => s.Prefs.Update(x => x.ShowToggleHUD = v)),
             Ui.ToggleRow(b, Loc.Tr("Hiện biểu tượng V / E ở khay hệ thống", "Show V / E icon in the system tray"),
                 () => s.Prefs.Current.ShowTrayIcon, v => s.Prefs.Update(x => x.ShowTrayIcon = v), divider: false));
 
@@ -154,6 +156,27 @@ internal static class Pages
 
     // Gõ tiếng Việt
 
+    /// <summary>Chỉ giữ chữ cái ASCII: đó là những phím engine theo dõi trong một từ.</summary>
+    internal static List<string> ParseKeepWords(string text)
+    {
+        var chars = text.ToLowerInvariant().Select(c => char.IsAsciiLetter(c) ? c : ' ').ToArray();
+        return [.. new string(chars).Split(' ', StringSplitOptions.RemoveEmptyEntries).Distinct()];
+    }
+
+    private static Control KeepWordsCard(AppServices s)
+    {
+        var box = new TextBox { Text = string.Join(" ", s.Prefs.Current.KeepWords), Watermark = "car list test", TextWrapping = TextWrapping.Wrap };
+        box.Classes.Add("kfield");
+        box.TextChanged += (_, _) =>
+        {
+            var words = ParseKeepWords(box.Text ?? "");
+            if (!words.SequenceEqual(s.Prefs.Current.KeepWords)) s.Prefs.Update(x => x.KeepWords = words);
+        };
+        return Ui.Card(8, Ui.CardTitle(Loc.Tr("Từ luôn giữ nguyên", "Words to keep as typed")), box,
+            Ui.Hint(Loc.Tr("Cách nhau bằng dấu cách. Dùng cho từ tiếng Anh trùng từ tiếng Việt: thêm car thì sẽ không ra “cả” khi gõ car.",
+                "Separated by spaces. For English words that collide with Vietnamese: add car and typing car no longer gives “cả”.")));
+    }
+
     public static Control Typing(AppServices s, Binder b)
     {
         Control Row(string title, Func<Settings, bool> get, Action<Settings, bool> set, string? subtitle = null, bool divider = true) =>
@@ -174,7 +197,11 @@ internal static class Pages
                 Row(Loc.Tr("Phím w đứng một mình thành ư (Telex)", "Standalone w becomes ư (Telex)"), x => x.WAsU, (x, v) => x.WAsU = v, null, false)),
             Ui.RowsCard(
                 Row(Loc.Tr("Viết hoa chữ đầu câu", "Capitalize first letter of sentences"), x => x.AutoCapitalize, (x, v) => x.AutoCapitalize = v),
-                Row(Loc.Tr("Bật gõ tắt", "Enable macros"), x => x.MacroEnabled, (x, v) => x.MacroEnabled = v, null, false)));
+                Row(Loc.Tr("Bật gõ tắt", "Enable macros"), x => x.MacroEnabled, (x, v) => x.MacroEnabled = v, null, false)),
+            Ui.Card(8, Ui.CardTitle(Loc.Tr("Phím đổi lại từ vừa gõ", "Revert last word shortcut")),
+                new HotkeyRecorder(s, b, () => s.Prefs.Current.RestoreHotkey, (x, v) => x.RestoreHotkey = v, optional: true),
+                Ui.Hint(Loc.Tr("Đổi qua lại giữa bản có dấu và phím gốc: cả ⇄ car.", "Switch between accented and typed form: cả ⇄ car."))),
+            KeepWordsCard(s));
     }
 
     // Nâng cao
@@ -198,9 +225,9 @@ internal static class Pages
         };
 
         var compat = Ui.Card(Ui.VStack(0,
-            Ui.ToggleRow(b, Loc.Tr("Sửa lỗi gợi ý của trình duyệt", "Fix browser autocomplete"),
+            Ui.ToggleRow(b, Loc.Tr("Sửa lỗi lặp chữ do gợi ý", "Fix duplicates from autocomplete"),
                 () => s.Prefs.Current.BrowserAutocompleteFix, v => s.Prefs.Update(x => x.BrowserAutocompleteFix = v),
-                Loc.Tr("Thanh địa chỉ và ô tìm kiếm của Chrome, Edge, Firefox…", "Address bars and search boxes in Chrome, Edge, Firefox…"), divider: false),
+                Loc.Tr("Thanh địa chỉ của Chrome, Edge, Firefox…", "Address bars in Chrome, Edge, Firefox…"), divider: false),
             new Border { Padding = new Thickness(0, 12, 0, 0), Child = Ui.VStack(8, delayLabel, slider) }),
             new Thickness(20, 6, 20, 14));
 
@@ -238,16 +265,20 @@ internal static class Pages
                 x.SpellCheck = fresh.SpellCheck; x.AutoRestore = fresh.AutoRestore; x.AutoCapitalize = fresh.AutoCapitalize;
                 x.AllowZFWJ = fresh.AllowZFWJ; x.WAsU = fresh.WAsU; x.MacroEnabled = fresh.MacroEnabled; x.MacroKeepCase = fresh.MacroKeepCase;
                 x.Hotkey = fresh.Hotkey; x.LaunchAtLogin = fresh.LaunchAtLogin; x.SoundOnToggle = fresh.SoundOnToggle;
-                x.RememberAppState = fresh.RememberAppState; x.DisableInFullscreen = fresh.DisableInFullscreen;
+                x.RememberAppState = fresh.RememberAppState; x.NewAppsFollowCurrent = fresh.NewAppsFollowCurrent;
+                x.RestoreHotkey = fresh.RestoreHotkey; x.ShowToggleHUD = fresh.ShowToggleHUD; x.DisableInFullscreen = fresh.DisableInFullscreen;
                 x.BrowserAutocompleteFix = fresh.BrowserAutocompleteFix; x.ElectronDelayMicros = fresh.ElectronDelayMicros;
                 x.Language = fresh.Language; x.DebugLog = fresh.DebugLog; x.ShowTrayIcon = fresh.ShowTrayIcon;
             });
         });
-        reset.HorizontalAlignment = HorizontalAlignment.Left;
+        Button save = null!, restore = null!;
+        save = Ui.Outline(Loc.Tr("Sao lưu ra file…", "Back up to file…"), async () => await BackupFiles.SaveAsync(s, save));
+        restore = Ui.Outline(Loc.Tr("Khôi phục từ file…", "Restore from file…"), async () => await BackupFiles.RestoreAsync(s, restore));
+        var files = Ui.HStack(10, save, restore, reset);
 
         return Scaffold(Loc.Tr("Nâng cao", "Advanced"),
             Loc.Tr("Tương thích theo ứng dụng và công cụ chẩn đoán.", "Per-app compatibility and diagnostics."), null,
-            compat, diag, language, reset);
+            compat, diag, language, files);
     }
 
     // Giới thiệu

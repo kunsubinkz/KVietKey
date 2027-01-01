@@ -10,17 +10,20 @@ internal sealed class MessageLoopThread
     private readonly Action _onStart;
     private readonly Action _onStop;
     private readonly Action<MSG>? _onMessage;
+    private readonly ThreadPriority _priority;
     private readonly ManualResetEventSlim _ready = new();
     private Thread? _thread;
     private volatile uint _threadId;
     private Exception? _startError;
 
-    public MessageLoopThread(string name, Action onStart, Action onStop, Action<MSG>? onMessage = null)
+    public MessageLoopThread(string name, Action onStart, Action onStop, Action<MSG>? onMessage = null,
+        ThreadPriority priority = ThreadPriority.AboveNormal)
     {
         _name = name;
         _onStart = onStart;
         _onStop = onStop;
         _onMessage = onMessage;
+        _priority = priority;
     }
 
     public bool IsRunning => _thread is { IsAlive: true };
@@ -31,7 +34,7 @@ internal sealed class MessageLoopThread
         if (IsRunning) return;
         _ready.Reset();
         _startError = null;
-        _thread = new Thread(Run) { Name = _name, IsBackground = true, Priority = ThreadPriority.AboveNormal };
+        _thread = new Thread(Run) { Name = _name, IsBackground = true, Priority = _priority };
         _thread.Start();
         _ready.Wait();
         if (_startError is not null)

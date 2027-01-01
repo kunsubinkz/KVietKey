@@ -48,8 +48,13 @@ internal sealed class MenuPanelWindow : Window
 
         _onStateChanged = () => Ui.OnUi(Refresh);
         _s.Controller.StateChanged += _onStateChanged;
-        _s.Prefs.SettingsChanged += (_, _) => Ui.OnUi(Refresh);
-        Closed += (_, _) => _s.Controller.StateChanged -= _onStateChanged;
+        void OnSettings(Settings old, Settings updated) => Ui.OnUi(Refresh);
+        _s.Prefs.SettingsChanged += OnSettings;
+        Closed += (_, _) =>
+        {
+            _s.Controller.StateChanged -= _onStateChanged;
+            _s.Prefs.SettingsChanged -= OnSettings;
+        };
     }
 
     public void ShowNear()
@@ -86,13 +91,16 @@ internal sealed class MenuPanelWindow : Window
         int h = (int)((Bounds.Height > 0 ? Bounds.Height : 480) * scale);
         const int margin = 8;
 
-        int x = cursor is null ? wa.Right - w - margin : Math.Clamp(anchor.X - w / 2, wa.X + margin, wa.Right - w - margin);
+        int x = cursor is null ? wa.Right - w - margin : Clamp(anchor.X - w / 2, wa.X + margin, wa.Right - w - margin);
         int y;
         if (cursor is null || anchor.Y >= wa.Bottom - h / 2) y = wa.Bottom - h - margin;      // khay ở cạnh dưới
         else if (anchor.Y <= wa.Y + h / 2) y = wa.Y + margin;                                 // khay ở cạnh trên
-        else y = Math.Clamp(anchor.Y - h / 2, wa.Y + margin, wa.Bottom - h - margin);        // khay ở cạnh bên
+        else y = Clamp(anchor.Y - h / 2, wa.Y + margin, wa.Bottom - h - margin);        // khay ở cạnh bên
         return new PixelPoint(x, y);
     }
+
+    /// <summary>Như Math.Clamp nhưng không ném lỗi khi panel lớn hơn màn hình (màn hình nhỏ, tỷ lệ phóng cao).</summary>
+    internal static int Clamp(int value, int min, int max) => Math.Max(min, Math.Min(value, max));
 
     private Control Build()
     {
@@ -228,14 +236,14 @@ internal sealed class MenuPanelWindow : Window
             flyout.Items.Add(item);
         }
         flyout.Items.Add(new Separator());
-        var convert = new MenuItem { Header = Loc.Tr("Chuyển mã văn bản đã copy", "Convert copied text") };
-        foreach (var conv in CharsetConversion.All)
+        var convert = new MenuItem { Header = Loc.Tr("Văn bản đã copy", "Copied text") };
+        foreach (var (toolTitle, apply) in ClipboardTools.Tools().Concat(CharsetConversion.All.Select(c => (c.Title, (Func<string, string>)c.Apply))))
         {
-            var item = new MenuItem { Header = conv.Title };
+            var item = new MenuItem { Header = toolTitle };
             item.Click += async (_, _) =>
             {
                 _closing = true; // menu con lấy focus: đừng tự ẩn panel giữa chừng
-                try { await ClipboardConverter.ConvertAsync(this, conv); }
+                try { await ClipboardTools.RunAsync(this, apply); }
                 finally { _closing = false; Hide(); }
             };
             convert.Items.Add(item);

@@ -50,14 +50,23 @@ public sealed class Preferences
     public MacroTable Macros => _macros;
 
     /// <summary>Sửa trên bản sao rồi công bố; chỉ lưu và báo thay đổi khi có khác biệt.</summary>
-    public void Update(Action<Settings> mutate)
+    public void Update(Action<Settings> mutate) => Apply(current =>
+    {
+        var updated = current.Clone();
+        mutate(updated);
+        return updated;
+    });
+
+    /// <summary>Thay toàn bộ cài đặt (khôi phục từ file sao lưu).</summary>
+    public void Replace(Settings settings) => Apply(_ => settings.Clone());
+
+    private void Apply(Func<Settings, Settings> change)
     {
         Settings old, updated;
         lock (_gate)
         {
             old = _current;
-            updated = old.Clone();
-            mutate(updated);
+            updated = change(old);
             if (updated.SameAs(old)) return;
             _current = updated;
             Loc.Language = updated.Language;

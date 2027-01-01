@@ -29,6 +29,7 @@ public partial class App : Application
         if (!AppRuntime.RenderOnly && ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            CrashLog.GuardUiThread();
             _services = AppServices.Create(AppRuntime.DataDirectory ?? Preferences.DefaultDirectory());
             var host = new AppHost(_services, desktop);
             AppRuntime.SetHost(host);
