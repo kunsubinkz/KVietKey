@@ -32,7 +32,7 @@ VERSION                         Phiên bản dùng chung cho mọi nền tảng
 
 ## Giao diện
 
-Theo bản thiết kế `KVietKey — Giao diện.html`: panel menu bar gọn (kiểu gõ, bảng mã, 3 công tắc nhanh, Gõ tắt/Cài đặt/Thoát), onboarding 3 bước, cài đặt 6 mục với sidebar xanh navy. Phông Be Vietnam Pro được dùng nếu máy đã cài, nếu không dùng phông hệ thống.
+Theo bản thiết kế `KVietKey — Giao diện.html`: panel menu bar gọn (kiểu gõ, bảng mã, 3 công tắc nhanh, Gõ tắt/Cài đặt/Thoát), onboarding 3 bước, cài đặt 7 mục với sidebar xanh navy. Phông Be Vietnam Pro được dùng nếu máy đã cài, nếu không dùng phông hệ thống.
 `KVietKey --render-ui <thư mục>` xuất ảnh PNG các màn hình để đối chiếu (không cần quyền màn hình; ô nhập/menu thả xuống của AppKit hiện thành ô vàng trong ảnh xuất).
 
 ## Build & test
