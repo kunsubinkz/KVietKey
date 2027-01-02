@@ -49,7 +49,7 @@ Phát hành chính thức: `SIGN_IDENTITY="Developer ID Application: …" NOTARY
 
 ## Cài đặt & dùng
 
-Mở `KVietKey.app` (bản ad-hoc: chuột phải → Open), cấp quyền **Accessibility** khi được hỏi. Phím tắt mặc định chuyển Việt ⇄ Anh: ⌃⇧.
+Mở `KVietKey.app`, cấp quyền **Accessibility** khi được hỏi. Bản ad-hoc chưa notarize nên lần đầu macOS sẽ chặn: trên macOS 15 trở lên, vào **System Settings › Privacy & Security** rồi bấm **Open Anyway**; trên macOS 13–14, chuột phải vào app → **Open**. Phím tắt mặc định chuyển Việt ⇄ Anh: ⌃⇧.
 Bản ký ad-hoc phải cấp lại quyền sau mỗi lần build mới.
 
 ## Bản quyền
